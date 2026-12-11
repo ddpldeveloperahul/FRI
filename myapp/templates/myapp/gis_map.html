@@ -1,0 +1,714 @@
+{% extends "myapp/base.html" %}
+{% block title %}Live GIS Tree Map | FRI Tree Census{% endblock %}
+
+{% block extra_styles %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+<style>
+  .page-shell {
+    align-items: flex-start;
+    padding: 12px 14px 36px;
+  }
+
+  .gis-shell {
+    width: 100%;
+    max-width: 100%;
+    display: grid;
+    gap: 14px;
+  }
+
+  .top-nav {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+  }
+
+  .back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 13px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-muted);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .back-btn:hover {
+    background: #ecfdf5;
+    text-decoration: none;
+  }
+
+  .back-btn.primary {
+    background: #177838;
+    border-color: #177838;
+    color: #ffffff;
+  }
+
+  .toolbar-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 12px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .legend-pills {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .legend-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-right: 4px;
+  }
+
+  .map-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px;
+    display: grid;
+    gap: 12px;
+  }
+
+  .map-wrap {
+    position: relative;
+    height: 74vh;
+    min-height: 480px;
+    border-radius: 14px;
+    border: 1px solid #cbd5e1;
+    overflow: hidden;
+    background: #e8efe7;
+  }
+
+  .map-wrap.is-fullscreen,
+  .map-wrap:fullscreen {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    min-height: 100vh;
+    border-radius: 0;
+    z-index: 9999;
+  }
+
+  #treeGisMap {
+    width: 100%;
+    height: 100%;
+    z-index: 1;
+  }
+
+  .map-fs-btn {
+    position: absolute;
+    top: 12px;
+    left: 54px;
+    z-index: 500;
+    background: rgba(255, 255, 255, 0.95);
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+  }
+
+  .map-count-pill {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    z-index: 500;
+    background: rgba(15, 23, 42, 0.85);
+    color: #ffffff;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    pointer-events: none;
+  }
+
+  .layers-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 10px;
+  }
+
+  .layer-chip {
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 12.5px;
+    display: grid;
+    gap: 4px;
+  }
+
+  .leaflet-popup-content-wrapper {
+    padding: 0 !important;
+    border-radius: 14px !important;
+    overflow: hidden;
+    box-shadow: 0 16px 38px rgba(15, 23, 42, 0.28) !important;
+  }
+
+  .leaflet-popup-content {
+    margin: 0 !important;
+    width: 268px !important;
+  }
+
+  .leaflet-popup-close-button {
+    top: 8px !important;
+    right: 8px !important;
+    width: 24px !important;
+    height: 24px !important;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.65) !important;
+    color: #ffffff !important;
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px !important;
+    line-height: 1 !important;
+  }
+
+  .tree-pop-card {
+    font-family: inherit;
+    background: #ffffff;
+    color: #0f172a;
+  }
+
+  .tree-pop-hero {
+    position: relative;
+    width: 100%;
+    height: 126px;
+    background: linear-gradient(135deg, #0b3b20 0%, #15803d 100%);
+    overflow: hidden;
+  }
+
+  .tree-pop-hero img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .tree-pop-tag {
+    position: absolute;
+    left: 10px;
+    bottom: 8px;
+    background: rgba(15, 23, 42, 0.82);
+    color: #ffffff;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+  }
+
+  .tree-pop-body {
+    padding: 12px 14px 13px;
+    display: grid;
+    gap: 8px;
+  }
+
+  .tree-pop-species {
+    font-size: 14.5px;
+    font-weight: 800;
+    color: #0f172a;
+    line-height: 1.25;
+  }
+
+  .tree-pop-badges {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .tree-pop-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+
+  .tree-pop-metrics {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .tree-pop-metric {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 11.5px;
+  }
+
+  .tree-pop-metric span {
+    display: block;
+    font-size: 10px;
+    color: #64748b;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+
+  .tree-pop-foot {
+    font-size: 11.5px;
+    color: #475569;
+    border-top: 1px solid #f1f5f9;
+    padding-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+{% include "myapp/_workspace_start.html" with active_nav="gis_map" %}
+<div class="gis-shell">
+  <nav class="top-nav">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div>
+        <h1 style="margin:0;font-size:19px;">Live GIS Tree Map &amp; Layer Catalog</h1>
+        <div style="font-size:12px;color:var(--text-muted);">
+          PostGIS Viewport BBox Trees (<code>/api/v1/gis/trees/</code>) • Trees Only View
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a href="{% url 'ui-tile-cutter' %}" class="back-btn">Tile Cutter</a>
+      <a href="{% url 'ui-new-survey' %}" data-surveyor-only="true" class="back-btn primary">+ New Survey</a>
+    </div>
+  </nav>
+
+  <div id="gisAlert" class="alert" role="alert"></div>
+
+  <section class="toolbar-card">
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+      <label style="display:inline-flex;align-items:center;gap:6px;margin:0;font-size:13px;">
+        <input type="checkbox" id="toggleTrackingChk" checked style="width:auto;" />
+        Live Surveyors
+      </label>
+      <button type="button" id="sendLivePingBtn" class="back-btn" style="border-color:#2563eb;color:#1d4ed8;">&#128225; Ping My GPS</button>
+      <label style="display:inline-flex;align-items:center;gap:6px;margin:0;font-size:13px;">
+        Quality:
+        <select id="qualityFilterSelect" style="width:auto;padding:6px 10px;font-size:13px;">
+          <option value="">All Qualities</option>
+          <option value="PASS">PASS</option>
+          <option value="WARNING">WARNING</option>
+          <option value="REJECT">REJECT</option>
+        </select>
+      </label>
+      <button type="button" id="reloadViewportBtn" class="back-btn">&#8635; Refresh Viewport Trees</button>
+      <label style="display:inline-flex;align-items:center;gap:6px;margin:0;font-size:13px;">
+        TIFF Layer:
+        <select id="gisRasterSelect" style="width:auto;max-width:210px;padding:6px 10px;font-size:13px;">
+          <option value="">-- No TIFF Overlay --</option>
+        </select>
+      </label>
+      <button type="button" id="toggleFsBtn" class="back-btn primary">&#x26F6; Full Screen Map</button>
+    </div>
+
+    <div class="legend-pills">
+      <span><span class="legend-dot" style="background:#16a34a;"></span>Healthy</span>
+      <span><span class="legend-dot" style="background:#eab308;"></span>Moderate</span>
+      <span><span class="legend-dot" style="background:#ea580c;"></span>Poor</span>
+      <span><span class="legend-dot" style="background:#dc2626;"></span>Dead</span>
+    </div>
+  </section>
+
+  <section class="map-card">
+    <div class="map-wrap" id="treeMapWrap">
+      <button type="button" id="innerFsBtn" class="map-fs-btn">&#x26F6; Full Screen</button>
+      <div id="treeGisMap"></div>
+      <span class="map-count-pill" id="treeCountPill">Loading viewport trees...</span>
+    </div>
+  </section>
+
+  <section class="map-card">
+    <h2 style="margin:0;font-size:16.5px;">GIS Layer &amp; OGC Service Catalog (`/api/v1/gis/layers/`)</h2>
+    <div class="layers-grid" id="layersCatalogGrid"></div>
+  </section>
+</div>
+{% include "myapp/_workspace_end.html" %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+{% include "myapp/_free_map_script.html" %}
+<script>
+  (function () {
+    const loginUrl = "{% url 'ui-login' %}";
+    if (!getAccessToken()) {
+      window.location.replace(loginUrl);
+      return;
+    }
+
+    async function refreshAccessToken() {
+      const refresh = getRefreshToken();
+      if (!refresh) return false;
+      const res = await fetch("/api/auth/token/refresh/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data.access) localStorage.setItem(AUTH_STORAGE_KEYS.access, data.access);
+      if (data.refresh) localStorage.setItem(AUTH_STORAGE_KEYS.refresh, data.refresh);
+      return true;
+    }
+
+    async function authFetch(url, options = {}) {
+      const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+      const headers = {
+        ...(isFormData ? {} : { "Content-Type": "application/json" }),
+        ...(options.headers || {}),
+        Authorization: `Bearer ${getAccessToken()}`,
+      };
+      let res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        const ok = await refreshAccessToken();
+        if (!ok) {
+          clearAuthSession();
+          window.location.replace(loginUrl);
+          return null;
+        }
+        headers.Authorization = `Bearer ${getAccessToken()}`;
+        res = await fetch(url, { ...options, headers });
+      }
+      return res;
+    }
+
+    let map = null;
+    let treeGroup = null;
+    let hasAutoFittedTrees = false;
+    let rasterOverlayGroup = null;
+    let rasterById = {};
+
+    const healthColors = {
+      Healthy: "#16a34a",
+      Moderate: "#eab308",
+      Poor: "#ea580c",
+      Dead: "#dc2626",
+    };
+
+    function initMap() {
+      map = createFreeMap("treeGisMap", { center: [22.5937, 78.9629], zoom: 5 });
+      if (!map) return;
+      treeGroup = L.layerGroup().addTo(map);
+      map.on("moveend", loadViewportTrees);
+    }
+
+    async function loadViewportTrees() {
+      if (!map || !treeGroup) return;
+      const b = map.getBounds();
+      const bboxStr = [
+        b.getWest().toFixed(6),
+        b.getSouth().toFixed(6),
+        b.getEast().toFixed(6),
+        b.getNorth().toFixed(6),
+      ].join(",");
+      const quality = document.getElementById("qualityFilterSelect").value;
+      const params = new URLSearchParams({ bbox: bboxStr });
+      if (quality) params.set("quality_status", quality);
+
+      const res = await authFetch(`/api/v1/gis/trees/?${params.toString()}`);
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const features = (json.data && json.data.features) || [];
+      treeGroup.clearLayers();
+
+      const latlngs = [];
+      features.forEach((f) => {
+        const [lon, lat] = (f.geometry && f.geometry.coordinates) || [];
+        if (lon === undefined || lat === undefined) return;
+        latlngs.push([lat, lon]);
+        const p = f.properties || {};
+        const color = healthColors[p.health_status] || "#16a34a";
+        const marker = L.circleMarker([lat, lon], {
+          radius: 7,
+          color: "#ffffff",
+          weight: 2,
+          fillColor: color,
+          fillOpacity: 0.92,
+        });
+        const approvalColors = {
+          APPROVED: "background:#dcfce7;color:#15803d;",
+          PENDING_REVIEW: "background:#fef3c7;color:#b45309;",
+          NEEDS_CORRECTION: "background:#ffedd5;color:#c2410c;",
+          REJECTED: "background:#fee2e2;color:#b91c1c;",
+        };
+        const healthBadgeColors = {
+          Healthy: "background:#dcfce7;color:#15803d;",
+          Moderate: "background:#fef9c3;color:#a16207;",
+          Poor: "background:#ffedd5;color:#c2410c;",
+          Dead: "background:#fee2e2;color:#b91c1c;",
+        };
+        const heroInner = p.photo_url
+          ? `<a href="${p.photo_url}" target="_blank" rel="noopener" title="Open Full Photo"><img src="${p.photo_url}" alt="${p.species_display}" /></a>`
+          : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.85);font-size:12px;font-weight:700;">&#127795; No Photo</div>`;
+        marker.bindPopup(`
+          <div class="tree-pop-card">
+            <div class="tree-pop-hero">
+              ${heroInner}
+              <span class="tree-pop-tag">${p.tree_tag_id} • #${p.tree_number}</span>
+            </div>
+            <div class="tree-pop-body">
+              <div class="tree-pop-species">${p.species_display}</div>
+              <div class="tree-pop-badges">
+                <span class="tree-pop-pill" style="${healthBadgeColors[p.health_status] || "background:#dcfce7;color:#15803d;"}">${p.health_status}</span>
+                <span class="tree-pop-pill" style="${approvalColors[p.approval_status] || "background:#f1f5f9;color:#334155;"}">${p.approval_status}</span>
+              </div>
+              <div class="tree-pop-metrics">
+                <div class="tree-pop-metric"><span>Height</span><strong>${p.height_m ? p.height_m + " m" : "-"}</strong></div>
+                <div class="tree-pop-metric"><span>Girth</span><strong>${p.trunk_girth_cm ? p.trunk_girth_cm + " cm" : "-"}</strong></div>
+              </div>
+              <div class="tree-pop-foot">
+                <span>&#128100; <strong>${p.surveyor_username || "-"}</strong></span>
+                <span>${Number(lat).toFixed(4)}, ${Number(lon).toFixed(4)}</span>
+              </div>
+            </div>
+          </div>
+        `, { maxWidth: 280 });
+        marker.addTo(treeGroup);
+      });
+
+      if (!hasAutoFittedTrees && latlngs.length) {
+        hasAutoFittedTrees = true;
+        map.fitBounds(L.latLngBounds(latlngs), { padding: [40, 40], maxZoom: 15, animate: true });
+      }
+
+      document.getElementById("treeCountPill").textContent = `Showing ${features.length} trees in current viewport`;
+    }
+
+    async function loadLayerCatalog() {
+      const res = await authFetch("/api/v1/gis/layers/");
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const data = json.data || {};
+      const grid = document.getElementById("layersCatalogGrid");
+      const layers = data.layers || [];
+      grid.innerHTML = layers
+        .map(
+          (l) => `
+          <div class="layer-chip">
+            <strong>${l.title || l.name}</strong>
+            <span style="color:#475569;">Layer: <code>${l.name}</code> • ${l.geometry_type || "Spatial"}</span>
+            <span style="color:#15803d;font-weight:600;">Workspace: ${data.workspace || "fri"}</span>
+          </div>`
+        )
+        .join("");
+    }
+
+    const wrapEl = document.getElementById("treeMapWrap");
+    const outerFs = document.getElementById("toggleFsBtn");
+    const innerFs = document.getElementById("innerFsBtn");
+
+    function updateFs(active) {
+      outerFs.innerHTML = active ? "&#10005; Exit Full Screen" : "&#x26F6; Full Screen Map";
+      innerFs.innerHTML = active ? "&#10005; Exit Full Screen" : "&#x26F6; Full Screen";
+      if (map) setTimeout(() => map.invalidateSize(), 150);
+    }
+
+    function toggleFs() {
+      const isFs = document.fullscreenElement === wrapEl || wrapEl.classList.contains("is-fullscreen");
+      if (!isFs) {
+        wrapEl.classList.add("is-fullscreen");
+        if (wrapEl.requestFullscreen) wrapEl.requestFullscreen().catch(() => { });
+        updateFs(true);
+      } else {
+        wrapEl.classList.remove("is-fullscreen");
+        if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => { });
+        updateFs(false);
+      }
+    }
+
+    outerFs.addEventListener("click", toggleFs);
+    innerFs.addEventListener("click", toggleFs);
+    document.addEventListener("fullscreenchange", () => {
+      const native = document.fullscreenElement === wrapEl;
+      if (!native) wrapEl.classList.remove("is-fullscreen");
+      updateFs(native);
+    });
+
+    function addGisRasterLayer(r) {
+      if (!rasterOverlayGroup || !r || !r.preview_url || !r.bbox || r.bbox.length !== 4) return null;
+      const [minLon, minLat, maxLon, maxLat] = r.bbox;
+      const bounds = [[minLat, minLon], [maxLat, maxLon]];
+      const layer = L.imageOverlay(r.preview_url, bounds, { opacity: 0.85 }).addTo(rasterOverlayGroup);
+      return bounds;
+    }
+
+    function showGisRaster(rasterId) {
+        if (!map || !rasterOverlayGroup || typeof L === "undefined") return;
+        if (!rasterId) {
+          rasterOverlayGroup.clearLayers();
+          return;
+        }
+        if (rasterId === "__ALL__") {
+          rasterOverlayGroup.clearLayers();
+          const allBounds = [];
+          Object.values(rasterById).forEach((r) => {
+            const b = addGisRasterLayer(r);
+            if (b) allBounds.push(b[0], b[1]);
+          });
+          if (allBounds.length) map.fitBounds(L.latLngBounds(allBounds), { padding: [24, 24], maxZoom: 16, animate: true });
+          return;
+        }
+        const r = rasterById[rasterId];
+        if (!r || !r.preview_url || !r.bbox || r.bbox.length !== 4) return;
+        const [minLon, minLat, maxLon, maxLat] = r.bbox;
+        const bounds = [[minLat, minLon], [maxLat, maxLon]];
+        map.fitBounds(bounds, { padding: [24, 24], maxZoom: 16, animate: true });
+      }
+
+      async function loadGisRasters(autoSelectId = "") {
+        if (!rasterOverlayGroup && map && typeof L !== "undefined") {
+          rasterOverlayGroup = L.layerGroup().addTo(map);
+        }
+        const res = await authFetch("/api/v1/gis/rasters/");
+        if (!res || !res.ok) return;
+        const json = await res.json();
+        const list = (json.data && json.data.results) || [];
+        rasterById = {};
+        if (rasterOverlayGroup) rasterOverlayGroup.clearLayers();
+        const sel = document.getElementById("gisRasterSelect");
+        sel.innerHTML = '<option value="__ALL__">-- Show All Uploaded TIFFs --</option><option value="">-- Hide All TIFFs --</option>';
+        list.forEach((r) => {
+          rasterById[r.id] = r;
+          addGisRasterLayer(r);
+          const opt = document.createElement("option");
+          opt.value = r.id;
+          opt.textContent = r.title;
+          sel.appendChild(opt);
+        });
+          if (autoSelectId && rasterById[autoSelectId]) {
+            sel.value = autoSelectId;
+            showGisRaster(autoSelectId);
+          } else {
+            sel.value = "__ALL__";
+          }
+        }
+
+        document.getElementById("gisRasterSelect").addEventListener("change", (ev) => {
+          showGisRaster(ev.target.value);
+        });
+
+        let trackingGroup = null;
+
+        async function loadLiveTracking() {
+          if (!map || typeof L === "undefined") return;
+          if (!trackingGroup) trackingGroup = L.layerGroup().addTo(map);
+          trackingGroup.clearLayers();
+          if (!document.getElementById("toggleTrackingChk").checked) return;
+
+          const res = await authFetch("/api/v1/tracking/live/");
+          if (!res || !res.ok) return;
+          const json = await res.json();
+          const list = (json.data && json.data.results) || [];
+          list.forEach((loc) => {
+            const lat = Number(loc.latitude);
+            const lon = Number(loc.longitude);
+            if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+            const pin = L.circleMarker([lat, lon], {
+              radius: 8,
+              color: "#ffffff",
+              weight: 2.5,
+              fillColor: "#2563eb",
+              fillOpacity: 0.95,
+            }).addTo(trackingGroup);
+            const recorded = (loc.recorded_at || "").replace("T", " ").slice(0, 19);
+            pin.bindPopup(`
+              <div style="font-size:12.5px;line-height:1.45;">
+                <strong>&#128225; ${loc.surveyor_username}</strong><br/>
+                <span>${loc.surveyor_email}</span><br/>
+                <span>Last Ping: ${recorded}</span><br/>
+                <span>Accuracy: ${loc.accuracy_m || "-"} m • Battery: ${loc.battery_pct ?? "-"}%</span><br/>
+                <button type="button" onclick="window.__showSurveyorTrail(${loc.surveyor})" style="margin-top:6px;padding:4px 8px;border-radius:6px;border:1px solid #2563eb;background:#eff6ff;color:#1d4ed8;font-weight:700;cursor:pointer;">Show 24h Trail</button>
+              </div>
+            `);
+          });
+        }
+
+        window.__showSurveyorTrail = async function (surveyorId) {
+          if (!map || !trackingGroup || typeof L === "undefined") return;
+          const res = await authFetch(`/api/v1/tracking/history/?surveyor_id=${surveyorId}&hours=24`);
+          if (!res || !res.ok) return;
+          const json = await res.json();
+          const pts = ((json.data && json.data.results) || []).map((p) => [Number(p.latitude), Number(p.longitude)]);
+          if (pts.length >= 2) {
+            const line = L.polyline(pts, { color: "#2563eb", weight: 3.5, dashArray: "6 4" }).addTo(trackingGroup);
+            map.fitBounds(line.getBounds(), { padding: [30, 30], maxZoom: 16 });
+          }
+        };
+
+        document.getElementById("sendLivePingBtn").addEventListener("click", () => {
+          const alertEl = document.getElementById("gisAlert");
+          hideAlert(alertEl);
+          if (!navigator.geolocation) {
+            showAlert(alertEl, "error", "Browser geolocation not supported.");
+            return;
+          }
+          navigator.geolocation.getCurrentPosition(
+            async (pos) => {
+              const res = await authFetch("/api/v1/tracking/ping/", {
+                method: "POST",
+                body: JSON.stringify({
+                  latitude: Number(pos.coords.latitude.toFixed(6)),
+                  longitude: Number(pos.coords.longitude.toFixed(6)),
+                  accuracy_m: pos.coords.accuracy,
+                  speed_mps: pos.coords.speed,
+                  heading_deg: pos.coords.heading,
+                }),
+              });
+              if (res && res.ok) {
+                showAlert(alertEl, "success", "Live GPS ping recorded!");
+                await loadLiveTracking();
+                map.setView([pos.coords.latitude, pos.coords.longitude], 15);
+              }
+            },
+            (err) => showAlert(alertEl, "error", "GPS permission denied or unavailable: " + err.message),
+            { enableHighAccuracy: true, timeout: 10000 }
+          );
+        });
+
+        document.getElementById("toggleTrackingChk").addEventListener("change", loadLiveTracking);
+        document.getElementById("qualityFilterSelect").addEventListener("change", loadViewportTrees);
+        document.getElementById("reloadViewportBtn").addEventListener("click", () => {
+          loadViewportTrees();
+          loadLiveTracking();
+        });
+
+        initMap();
+        loadGisRasters();
+        loadViewportTrees();
+        loadLiveTracking();
+        loadLayerCatalog();
+      }) ();
+</script>
+{% endblock %}

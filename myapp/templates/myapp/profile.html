@@ -1,0 +1,721 @@
+{% extends "myapp/base.html" %}
+{% block title %}My Profile | FRI Tree Census{% endblock %}
+
+{% block extra_styles %}
+<style>
+  .page-shell {
+    align-items: stretch;
+    justify-content: flex-start;
+    padding: 0;
+  }
+
+  .app-layout {
+    width: 100%;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .top-navbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
+  }
+
+  .brand-logo-link {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    text-decoration: none;
+    color: #0f172a;
+  }
+
+  .brand-logo-link:hover { text-decoration: none; }
+
+  .tree-logo-badge {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: linear-gradient(145deg, #0b3b20 0%, #15803d 70%, #0f766e 100%);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 12px rgba(20, 83, 45, 0.25);
+    flex-shrink: 0;
+  }
+
+  .brand-text-wrap { display: grid; line-height: 1.2; }
+  .brand-main { font-size: 16.5px; font-weight: 800; color: #0f172a; }
+  .brand-sub { font-size: 11.5px; color: var(--text-muted); font-weight: 600; }
+
+  .navbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+  .nav-auth-link {
+    padding: 7px 14px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: #ffffff;
+    color: #0f172a;
+    text-decoration: none;
+  }
+
+  .nav-auth-link.signup {
+    background: #177838;
+    border-color: #177838;
+    color: #ffffff;
+  }
+
+  .user-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #14532d;
+    text-decoration: none;
+  }
+
+  .role-badge {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #177838;
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+
+  .btn-logout {
+    background: #fef2f2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+    border-radius: 9px;
+    padding: 7px 13px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .workspace-body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 270px 1fr;
+    align-items: start;
+  }
+
+  .sidebar-panel {
+    background: #ffffff;
+    border-right: 1px solid var(--border);
+    min-height: calc(100vh - 63px);
+    padding: 18px 14px 28px;
+    display: grid;
+    gap: 12px;
+    align-content: start;
+    position: sticky;
+    top: 63px;
+  }
+
+  .sidebar-heading {
+    font-size: 11.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.55px;
+    color: var(--text-muted);
+    padding: 0 10px;
+  }
+
+  .sidebar-nav { display: grid; gap: 4px; }
+
+  .side-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #334155;
+    text-decoration: none;
+  }
+
+  .side-link svg { width: 17px; height: 17px; flex-shrink: 0; color: #177838; }
+  .side-link:hover { background: #f0fdf4; color: #14532d; text-decoration: none; }
+
+  .side-link.active {
+    background: linear-gradient(135deg, #14532d 0%, #177838 100%);
+    color: #ffffff;
+    box-shadow: 0 4px 12px rgba(20, 83, 45, 0.22);
+  }
+
+  .side-link.active svg { color: #ffffff; }
+
+  .side-link.cta {
+    background: #ecfdf5;
+    border: 1px solid #86efac;
+    color: #15803d;
+    font-weight: 700;
+  }
+
+  .dashboard-main {
+    padding: 24px 26px 42px;
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 24px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+    display: grid;
+    gap: 18px;
+  }
+
+  .card h2 { margin: 0; font-size: 19px; }
+  .card p.card-sub { margin: 2px 0 0; font-size: 13px; color: var(--text-muted); }
+
+  /* Profile View Card */
+  .profile-hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding-bottom: 18px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .profile-identity {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .avatar-circle {
+    width: 62px;
+    height: 62px;
+    border-radius: 50%;
+    background: linear-gradient(145deg, #0b3b20 0%, #15803d 75%, #0f766e 100%);
+    color: #ffffff;
+    font-size: 23px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-shadow: 0 6px 16px rgba(20, 83, 45, 0.22);
+  }
+
+  .profile-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .btn-outline {
+    padding: 9px 15px;
+    border-radius: 10px;
+    border: 1.5px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .btn-outline:hover {
+    background: #f8fafc;
+    border-color: #94a3b8;
+  }
+
+  .btn-green {
+    padding: 9px 16px;
+    border-radius: 10px;
+    border: none;
+    background: #177838;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .btn-green:hover { background: #146630; }
+
+  .details-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 14px;
+  }
+
+  .detail-item {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px 14px;
+    display: grid;
+    gap: 4px;
+  }
+
+  .detail-lbl {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--text-muted);
+  }
+
+  .detail-val {
+    font-size: 14.5px;
+    font-weight: 700;
+    color: #0f172a;
+    word-break: break-word;
+  }
+
+  .hidden { display: none !important; }
+
+  @media (max-width: 980px) {
+    .workspace-body { grid-template-columns: 1fr; }
+    .sidebar-panel { position: static; min-height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+    .sidebar-nav { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="app-layout">
+  <header class="top-navbar">
+    <a href="{% url 'ui-dashboard' %}" class="brand-logo-link">
+      <span class="tree-logo-badge" aria-hidden="true">
+        <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="12 2 6 10 10 10 5 17 19 17 14 10 18 10 12 2"></polygon>
+          <line x1="12" y1="17" x2="12" y2="22"></line>
+          <line x1="8" y1="22" x2="16" y2="22"></line>
+        </svg>
+      </span>
+      <span class="brand-text-wrap">
+        <span class="brand-main">FRI Tree Census</span>
+        <span class="brand-sub">GIS &amp; Analytics Platform</span>
+      </span>
+    </a>
+
+    <div class="navbar-right">
+      <div id="navGuestActions" style="display:flex;align-items:center;gap:10px;">
+        <a href="{% url 'ui-login' %}" class="nav-auth-link">Login</a>
+        <a href="{% url 'ui-signup' %}" class="nav-auth-link signup">Sign Up</a>
+      </div>
+      <div id="navAuthActions" class="hidden" style="display:flex;align-items:center;gap:10px;">
+        <a href="{% url 'ui-profile' %}" class="user-chip">
+          <span id="headerUsername">User</span>
+          <span id="headerRole" class="role-badge">surveyor</span>
+        </a>
+        <button type="button" id="logoutBtn" class="btn-logout">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="workspace-body">
+    {% include "myapp/_sidebar.html" with active_nav="profile" %}
+
+    <main class="dashboard-main">
+      <div id="globalProfileAlert" class="alert" role="alert"></div>
+
+      <!-- 1. User Profile View Card (Shown by default once profile is created) -->
+      <section class="card" id="profileViewCard">
+        <div class="profile-hero">
+          <div class="profile-identity">
+            <div class="avatar-circle" id="viewAvatar">U</div>
+            <div>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <h2 id="viewFullName" style="font-size:21px;">Loading Profile...</h2>
+                <span class="role-badge" id="viewRoleBadge">surveyor</span>
+              </div>
+              <div style="font-size:13.5px;color:#64748b;margin-top:3px;" id="viewEmailSub">-</div>
+            </div>
+          </div>
+
+          <div class="profile-actions">
+            <button type="button" id="openEditProfileBtn" class="btn-outline">Edit Profile</button>
+            <button type="button" id="openChangePwBtn" class="btn-green">Change Password</button>
+          </div>
+        </div>
+
+        <div class="details-grid">
+          <div class="detail-item">
+            <span class="detail-lbl">Username</span>
+            <span class="detail-val" id="viewUsername">-</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-lbl">Email Address</span>
+            <span class="detail-val" id="viewEmail">-</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-lbl">Mobile Number</span>
+            <span class="detail-val" id="viewMobile">-</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-lbl">First Name</span>
+            <span class="detail-val" id="viewFirstName">-</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-lbl">Last Name</span>
+            <span class="detail-val" id="viewLastName">-</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-lbl">Reporting Supervisor</span>
+            <span class="detail-val" id="viewSupervisor">-</span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-lbl">Member Since</span>
+            <span class="detail-val" id="viewJoined">-</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Profile Create / Edit Form (Hidden once profile is completed; opens on Edit Profile) -->
+      <section class="card hidden" id="profileEditCard">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <h2 id="editProfileHeading">Profile Details</h2>
+            <p class="card-sub">Update your account details (`PATCH /api/auth/profile/`).</p>
+          </div>
+          <button type="button" id="cancelEditProfileBtn" class="btn-outline">Cancel</button>
+        </div>
+        <div id="profileAlert" class="alert" role="alert"></div>
+
+        <form id="profileForm" class="field-grid" novalidate>
+          <div class="field">
+            <label for="profEmail">Email (Read-only)</label>
+            <input id="profEmail" type="email" disabled />
+          </div>
+          <div class="field">
+            <label for="profUsername">Username</label>
+            <input id="profUsername" type="text" required />
+          </div>
+          <div class="field">
+            <label for="profMobile">Mobile Number</label>
+            <input id="profMobile" type="tel" required />
+          </div>
+          <div class="field-row-2">
+            <div class="field">
+              <label for="profFirstName">First Name</label>
+              <input id="profFirstName" type="text" required />
+            </div>
+            <div class="field">
+              <label for="profLastName">Last Name</label>
+              <input id="profLastName" type="text" />
+            </div>
+          </div>
+          <button type="submit" id="saveProfileBtn" class="btn-primary">Save Profile</button>
+        </form>
+      </section>
+
+      <!-- 3. Change Password Card (Hidden by default; opens when clicking Change Password button) -->
+      <section class="card hidden" id="changePwCard">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <h2>Change Password</h2>
+            <p class="card-sub">Update your password while signed in (`POST /api/auth/change-password/`).</p>
+          </div>
+          <button type="button" id="cancelChangePwBtn" class="btn-outline">Close</button>
+        </div>
+        <div id="changePwAlert" class="alert" role="alert"></div>
+
+        <form id="changePwForm" class="field-grid" novalidate>
+          <div class="field">
+            <label for="oldPassword">Current Password</label>
+            <div class="input-wrap">
+              <input id="oldPassword" type="password" class="has-toggle" required />
+              <button type="button" class="toggle-pw" data-toggle-password="oldPassword">Show</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="newPassword">New Password</label>
+            <div class="input-wrap">
+              <input id="newPassword" type="password" class="has-toggle" required />
+              <button type="button" class="toggle-pw" data-toggle-password="newPassword">Show</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="confirmNewPassword">Confirm New Password</label>
+            <div class="input-wrap">
+              <input id="confirmNewPassword" type="password" class="has-toggle" required />
+              <button type="button" class="toggle-pw" data-toggle-password="confirmNewPassword">Show</button>
+            </div>
+          </div>
+          <button type="submit" id="changePwBtn" class="btn-primary">Update Password</button>
+        </form>
+      </section>
+    </main>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  (function () {
+    const loginUrl = "{% url 'ui-login' %}";
+    const guestActions = document.getElementById("navGuestActions");
+    const authActions = document.getElementById("navAuthActions");
+
+    function syncNavbarAuthState() {
+      const isLoggedIn = Boolean(getAccessToken());
+      if (guestActions) guestActions.classList.toggle("hidden", isLoggedIn);
+      if (authActions) authActions.classList.toggle("hidden", !isLoggedIn);
+      return isLoggedIn;
+    }
+
+    if (!syncNavbarAuthState()) {
+      window.location.replace(loginUrl);
+      return;
+    }
+
+    const viewCard = document.getElementById("profileViewCard");
+    const editCard = document.getElementById("profileEditCard");
+    const changePwCard = document.getElementById("changePwCard");
+    const globalAlert = document.getElementById("globalProfileAlert");
+
+    async function refreshAccessToken() {
+      const refresh = getRefreshToken();
+      if (!refresh) return false;
+      try {
+        const res = await fetch("/api/auth/token/refresh/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh }),
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        if (data.access) localStorage.setItem(AUTH_STORAGE_KEYS.access, data.access);
+        if (data.refresh) localStorage.setItem(AUTH_STORAGE_KEYS.refresh, data.refresh);
+        return true;
+      } catch (err) {
+        return false;
+      }
+    }
+
+    async function authFetch(url, options = {}) {
+      const headers = {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+        Authorization: `Bearer ${getAccessToken()}`,
+      };
+      let res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        const refreshed = await refreshAccessToken();
+        if (!refreshed) {
+          clearAuthSession();
+          window.location.replace(loginUrl);
+          return null;
+        }
+        headers.Authorization = `Bearer ${getAccessToken()}`;
+        res = await fetch(url, { ...options, headers });
+      }
+      return res;
+    }
+
+    function hasProfileData(user) {
+      return Boolean((user.first_name || "").trim() || (user.last_name || "").trim() || user.username);
+    }
+
+    function populateUser(user) {
+      const fullName = [user.first_name, user.last_name].filter(Boolean).join(" ").trim() || user.username || "User";
+      const initials = fullName
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((p) => p[0] ? p[0].toUpperCase() : "")
+        .join("") || "U";
+
+      document.getElementById("headerUsername").textContent = user.username || "User";
+      document.getElementById("headerRole").textContent = (user.is_superuser || user.role === "superadmin") ? "admin" : (user.role || "surveyor");
+
+      document.getElementById("viewAvatar").textContent = initials;
+      document.getElementById("viewFullName").textContent = fullName;
+      document.getElementById("viewRoleBadge").textContent = (user.is_superuser || user.role === "superadmin") ? "admin" : (user.role || "surveyor");
+      document.getElementById("viewEmailSub").textContent = `${user.email || ""} • ${user.mobile_number || ""}`;
+
+      document.getElementById("viewUsername").textContent = user.username || "-";
+      document.getElementById("viewEmail").textContent = user.email || "-";
+      document.getElementById("viewMobile").textContent = user.mobile_number || "-";
+      document.getElementById("viewFirstName").textContent = user.first_name || "Not set";
+      document.getElementById("viewLastName").textContent = user.last_name || "Not set";
+      document.getElementById("viewSupervisor").textContent = user.supervisor_username
+        ? `${user.supervisor_username} (${user.supervisor_email || ""})`
+        : "Not assigned";
+      document.getElementById("viewJoined").textContent = user.date_joined
+        ? user.date_joined.slice(0, 10)
+        : "-";
+
+      document.getElementById("profEmail").value = user.email || "";
+      document.getElementById("profUsername").value = user.username || "";
+      document.getElementById("profMobile").value = user.mobile_number || "";
+      document.getElementById("profFirstName").value = user.first_name || "";
+      document.getElementById("profLastName").value = user.last_name || "";
+
+      // Show profile view if user already has profile details, otherwise show setup form
+      if (hasProfileData(user)) {
+        viewCard.classList.remove("hidden");
+        editCard.classList.add("hidden");
+      } else {
+        viewCard.classList.add("hidden");
+        editCard.classList.remove("hidden");
+      }
+    }
+
+    document.getElementById("openEditProfileBtn").addEventListener("click", () => {
+      editCard.classList.remove("hidden");
+      changePwCard.classList.add("hidden");
+      editCard.scrollIntoView({ behavior: "smooth" });
+    });
+
+    document.getElementById("cancelEditProfileBtn").addEventListener("click", () => {
+      editCard.classList.add("hidden");
+      viewCard.classList.remove("hidden");
+    });
+
+    document.getElementById("openChangePwBtn").addEventListener("click", () => {
+      changePwCard.classList.remove("hidden");
+      editCard.classList.add("hidden");
+      changePwCard.scrollIntoView({ behavior: "smooth" });
+    });
+
+    document.getElementById("cancelChangePwBtn").addEventListener("click", () => {
+      changePwCard.classList.add("hidden");
+    });
+
+    const cachedUser = localStorage.getItem(AUTH_STORAGE_KEYS.user);
+    if (cachedUser) {
+      try {
+        populateUser(JSON.parse(cachedUser));
+      } catch (e) {}
+    }
+
+    async function loadProfile() {
+      const res = await authFetch("/api/auth/profile/");
+      if (!res) return;
+      if (res.ok) {
+        const user = await res.json();
+        localStorage.setItem(AUTH_STORAGE_KEYS.user, JSON.stringify(user));
+        populateUser(user);
+      }
+    }
+
+    const profileAlert = document.getElementById("profileAlert");
+    document.getElementById("profileForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert(profileAlert);
+      hideAlert(globalAlert);
+      const btn = document.getElementById("saveProfileBtn");
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+
+      try {
+        const res = await authFetch("/api/auth/profile/", {
+          method: "PATCH",
+          body: JSON.stringify({
+            username: document.getElementById("profUsername").value.trim(),
+            mobile_number: document.getElementById("profMobile").value.trim(),
+            first_name: document.getElementById("profFirstName").value.trim(),
+            last_name: document.getElementById("profLastName").value.trim(),
+          }),
+        });
+        if (!res) return;
+        const data = await res.json();
+        if (!res.ok) {
+          showAlert(profileAlert, "error", formatApiError(data, "Failed to update profile."));
+          return;
+        }
+        if (data.user) {
+          localStorage.setItem(AUTH_STORAGE_KEYS.user, JSON.stringify(data.user));
+          populateUser(data.user);
+        }
+        editCard.classList.add("hidden");
+        viewCard.classList.remove("hidden");
+        showAlert(globalAlert, "success", data.message || "Profile saved successfully.");
+      } catch (err) {
+        showAlert(profileAlert, "error", "Network error while updating profile.");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Save Profile";
+      }
+    });
+
+    const changePwAlert = document.getElementById("changePwAlert");
+    document.getElementById("changePwForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert(changePwAlert);
+      hideAlert(globalAlert);
+
+      const old_password = document.getElementById("oldPassword").value;
+      const new_password = document.getElementById("newPassword").value;
+      const confirm_password = document.getElementById("confirmNewPassword").value;
+
+      if (!old_password || !new_password || !confirm_password) {
+        showAlert(changePwAlert, "error", "All password fields are required.");
+        return;
+      }
+
+      const btn = document.getElementById("changePwBtn");
+      btn.disabled = true;
+      btn.textContent = "Updating...";
+
+      try {
+        const res = await authFetch("/api/auth/change-password/", {
+          method: "POST",
+          body: JSON.stringify({ old_password, new_password, confirm_password }),
+        });
+        if (!res) return;
+        const data = await res.json();
+        if (!res.ok) {
+          showAlert(changePwAlert, "error", formatApiError(data, "Failed to change password."));
+          return;
+        }
+        e.target.reset();
+        changePwCard.classList.add("hidden");
+        showAlert(globalAlert, "success", data.message || "Password changed successfully.");
+      } catch (err) {
+        showAlert(changePwAlert, "error", "Network error while changing password.");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Update Password";
+      }
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      const refresh = getRefreshToken();
+      if (refresh) {
+        try {
+          await authFetch("/api/auth/logout/", {
+            method: "POST",
+            body: JSON.stringify({ refresh }),
+          });
+        } catch (err) {}
+      }
+      clearAuthSession();
+      window.location.href = `${loginUrl}?logged_out=1`;
+    });
+
+    loadProfile();
+  })();
+</script>
+{% endblock %}

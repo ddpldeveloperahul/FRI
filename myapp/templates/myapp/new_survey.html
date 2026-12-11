@@ -1,0 +1,1549 @@
+{% extends "myapp/base.html" %}
+{% block title %}New Tree Survey | FRI Tree Census{% endblock %}
+
+{% block extra_styles %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+<style>
+  body {
+    background: #f3f7f2;
+  }
+
+  .page-shell {
+    align-items: flex-start;
+    padding: 16px 12px 36px;
+  }
+
+  .survey-shell {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto;
+    display: grid;
+    gap: 14px;
+  }
+
+  .app-bar {
+    background: #ffffff;
+    border: 1px solid #e7ede9;
+    border-radius: 16px;
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  }
+
+  .app-bar-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .icon-back {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #0f172a;
+    background: transparent;
+    transition: background 0.15s;
+  }
+
+  .icon-back:hover {
+    background: #f1f5f9;
+    text-decoration: none;
+  }
+
+  .page-title {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 700;
+    color: #0f172a;
+    letter-spacing: -0.2px;
+  }
+
+  .nav-pill {
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid #d8e2dc;
+    background: #f8faf8;
+    color: #177838;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .nav-pill:hover {
+    background: #ecfdf5;
+    text-decoration: none;
+  }
+
+  .section-card {
+    background: #ffffff;
+    border: 1px solid #eaeef0;
+    border-radius: 18px;
+    padding: 18px 18px;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.045);
+    display: grid;
+    gap: 14px;
+  }
+
+  .section-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 16px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .section-svg {
+    width: 21px;
+    height: 21px;
+    color: #177838;
+    flex-shrink: 0;
+  }
+
+  .kv-list {
+    display: grid;
+    gap: 10px;
+    font-size: 14px;
+  }
+
+  .kv-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .kv-label {
+    color: #64748b;
+    font-weight: 500;
+  }
+
+  .kv-value {
+    font-weight: 700;
+    color: #0f172a;
+    text-align: right;
+  }
+
+  .kv-value.green {
+    color: #177838;
+  }
+
+  .tag-edit-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .tag-edit-btn {
+    border: none;
+    background: transparent;
+    color: #64748b;
+    cursor: pointer;
+    padding: 2px 4px;
+    font-size: 13px;
+    border-radius: 6px;
+  }
+
+  .tag-edit-btn:hover {
+    background: #f1f5f9;
+    color: #177838;
+  }
+
+  /* Material-3 Outlined Floating-Label Fields */
+  .m3-field {
+    position: relative;
+    width: 100%;
+  }
+
+  .m3-label {
+    position: absolute;
+    top: -8px;
+    left: 12px;
+    background: #ffffff;
+    padding: 0 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #475569;
+    line-height: 1.2;
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  .m3-control,
+  .m3-trigger {
+    width: 100%;
+    padding: 14px 14px 12px;
+    border: 1.4px solid #cbd5e1;
+    border-radius: 12px;
+    background: #ffffff;
+    font-size: 14.5px;
+    font-weight: 600;
+    color: #0f172a;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+
+  .m3-control::placeholder {
+    font-weight: 500;
+    color: #64748b;
+  }
+
+  .m3-control:focus,
+  .m3-trigger:focus,
+  .m3-trigger:hover {
+    border-color: #177838;
+    box-shadow: 0 0 0 2px rgba(23, 120, 56, 0.12);
+  }
+
+  .m3-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .field-row-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  /* Health Pill Chips (Screenshot 2) */
+  .health-sublabel {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #334155;
+    margin-bottom: -4px;
+  }
+
+  .health-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .health-pill {
+    border-radius: 999px;
+    padding: 9px 18px;
+    font-size: 13.5px;
+    font-weight: 700;
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: transform 0.1s, box-shadow 0.15s, opacity 0.15s;
+  }
+
+  .health-pill:hover {
+    transform: translateY(-1px);
+  }
+
+  .health-pill[data-health="Healthy"] {
+    background: #e2f8ea;
+    color: #15803d;
+  }
+
+  .health-pill.active[data-health="Healthy"] {
+    background: #14c35b;
+    color: #ffffff;
+    box-shadow: 0 3px 10px rgba(20, 195, 91, 0.28);
+  }
+
+  .health-pill[data-health="Moderate"] {
+    background: #463f24;
+    color: #e6b800;
+  }
+
+  .health-pill.active[data-health="Moderate"] {
+    background: #ca8a04;
+    color: #ffffff;
+    border-color: #fde047;
+    box-shadow: 0 3px 10px rgba(202, 138, 4, 0.28);
+  }
+
+  .health-pill[data-health="Poor"] {
+    background: #452e1e;
+    color: #f97316;
+  }
+
+  .health-pill.active[data-health="Poor"] {
+    background: #ea580c;
+    color: #ffffff;
+    border-color: #fdba74;
+    box-shadow: 0 3px 10px rgba(234, 88, 12, 0.28);
+  }
+
+  .health-pill[data-health="Dead"] {
+    background: #3e2226;
+    color: #ef4444;
+  }
+
+  .health-pill.active[data-health="Dead"] {
+    background: #dc2626;
+    color: #ffffff;
+    border-color: #fca5a5;
+    box-shadow: 0 3px 10px rgba(220, 38, 38, 0.28);
+  }
+
+  /* Section 5: GPS & Location Telemetry Card (Screenshot 2) */
+  .gps-telemetry-card {
+    background: #f6f8fa;
+    border: 1px solid #e6ebf1;
+    border-radius: 14px;
+    padding: 14px 16px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px 16px;
+  }
+
+  .gps-metric {
+    display: grid;
+    gap: 3px;
+  }
+
+  .gps-metric-label {
+    font-size: 12px;
+    color: #64748b;
+    font-weight: 500;
+  }
+
+  .gps-metric-input-wrap {
+    display: flex;
+    align-items: baseline;
+    gap: 3px;
+  }
+
+  .gps-metric-input {
+    width: 100%;
+    border: none;
+    border-bottom: 1px solid transparent;
+    background: transparent;
+    padding: 1px 0;
+    font-size: 15.5px;
+    font-weight: 700;
+    color: #0f172a;
+    font-family: inherit;
+    outline: none;
+  }
+
+  .gps-metric-input:focus {
+    border-bottom-color: #177838;
+  }
+
+  .gps-metric-input.green,
+  .gps-unit.green {
+    color: #177838;
+  }
+
+  .gps-unit {
+    font-size: 15px;
+    font-weight: 700;
+    color: #0f172a;
+    flex-shrink: 0;
+  }
+
+  .btn-gps-capture {
+    width: 100%;
+    background: #177838;
+    color: #ffffff;
+    border: none;
+    border-radius: 12px;
+    padding: 13px 16px;
+    font-size: 14.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(23, 120, 56, 0.2);
+  }
+
+  .btn-gps-capture:hover {
+    background: #146630;
+  }
+
+  /* Offline GIS Map Package Pill + Embedded Map (Screenshots 2 & 3) */
+  .package-trigger {
+    width: 100%;
+    padding: 13px 14px 11px;
+    border: 1.4px solid #cbd5e1;
+    border-radius: 12px;
+    background: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .package-trigger:hover {
+    border-color: #177838;
+  }
+
+  .package-trigger-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .package-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: #0f172a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .check-circle-icon {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #177838;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 11px;
+  }
+
+  .offline-map-box {
+    position: relative;
+    height: 235px;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid #cbd5e1;
+    background: #e8efe7;
+  }
+
+  #surveyLeafletMap {
+    width: 100%;
+    height: 100%;
+    z-index: 1;
+  }
+
+  .offline-mode-badge {
+    position: absolute;
+    bottom: 10px;
+    left: 10px;
+    background: rgba(34, 41, 36, 0.85);
+    color: #ffffff;
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 11.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    pointer-events: none;
+    z-index: 500;
+  }
+
+  .map-zoom-controls {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    z-index: 4;
+  }
+
+  .map-zoom-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    background: rgba(255, 255, 255, 0.94);
+    color: #0f172a;
+    font-weight: 700;
+    font-size: 15px;
+    cursor: pointer;
+    line-height: 1;
+  }
+
+  /* Section 6: Photography Buttons (Screenshot 3) */
+  .photo-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .photo-btn {
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: #ffffff;
+  }
+
+  .photo-btn.camera {
+    border: 1.5px solid #177838;
+    color: #177838;
+  }
+
+  .photo-btn.camera:hover {
+    background: #f0fdf4;
+  }
+
+  .photo-btn.gallery {
+    border: 1.5px solid #cbd5e1;
+    color: #0f172a;
+  }
+
+  .photo-btn.gallery:hover {
+    background: #f8fafc;
+  }
+
+  .photo-empty {
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    border-radius: 12px;
+    padding: 20px 16px;
+    text-align: center;
+    font-size: 13px;
+    color: #64748b;
+  }
+
+  .photo-previews {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .photo-thumb {
+    width: 80px;
+    height: 80px;
+    border-radius: 10px;
+    object-fit: cover;
+    border: 1px solid #cbd5e1;
+  }
+
+  textarea.m3-control {
+    min-height: 104px;
+    resize: vertical;
+    font-weight: 500;
+  }
+
+  /* Physically Marked Card (Screenshot 3: text left, checkbox right) */
+  .check-card {
+    background: #ffffff;
+    border: 1px solid #eaeef0;
+    border-radius: 18px;
+    padding: 16px 18px;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.045);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    cursor: pointer;
+  }
+
+  .check-card input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+    accent-color: #177838;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+
+  .btn-save-survey {
+    width: 100%;
+    background: #177838;
+    color: #ffffff;
+    border: none;
+    border-radius: 12px;
+    padding: 15px 20px;
+    font-size: 15.5px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 6px 18px rgba(23, 120, 56, 0.22);
+  }
+
+  .btn-save-survey:hover {
+    background: #146630;
+  }
+
+  .btn-save-survey:disabled {
+    opacity: 0.7;
+    cursor: not-allowed;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  /* Modals (Species & Offline GIS Map Package) */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 1000;
+  }
+
+  .modal-card {
+    width: 100%;
+    max-width: 500px;
+    max-height: 85vh;
+    background: #ffffff;
+    border-radius: 18px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+  }
+
+  .modal-head {
+    padding: 16px 20px;
+    border-bottom: 1px solid #e2e8f0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .modal-head h3 {
+    margin: 0;
+    font-size: 17px;
+  }
+
+  .modal-close {
+    border: none;
+    background: transparent;
+    font-size: 22px;
+    cursor: pointer;
+    color: #64748b;
+  }
+
+  .modal-search-wrap {
+    padding: 14px 20px;
+    display: grid;
+    gap: 10px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .modal-search-wrap input {
+    width: 100%;
+    padding: 10px 13px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    font-size: 14px;
+  }
+
+  .custom-entry-btn {
+    width: 100%;
+    padding: 11px 14px;
+    border-radius: 10px;
+    border: 1px solid #86efac;
+    background: #f0fdf4;
+    color: #15803d;
+    font-weight: 600;
+    font-size: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .custom-entry-form {
+    padding: 14px 20px;
+    background: #f8faf8;
+    border-bottom: 1px solid #e2e8f0;
+    display: grid;
+    gap: 10px;
+  }
+
+  .custom-entry-form input {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    font-size: 14px;
+  }
+
+  .species-list {
+    overflow-y: auto;
+    padding: 8px 10px 16px;
+    display: grid;
+    gap: 4px;
+  }
+
+  .species-item {
+    width: 100%;
+    text-align: left;
+    border: none;
+    background: transparent;
+    padding: 11px 12px;
+    border-radius: 10px;
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    color: #0f172a;
+  }
+
+  .species-item:hover {
+    background: #f1f5f9;
+  }
+
+  .species-item.selected {
+    background: #f0fdf4;
+    color: #15803d;
+    font-weight: 700;
+  }
+
+  .species-meta {
+    font-size: 12px;
+    color: #64748b;
+    font-weight: 400;
+    margin-top: 2px;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+{% include "myapp/_workspace_start.html" with active_nav="new_survey" %}
+<div class="survey-shell">
+  <header class="app-bar">
+    <div class="app-bar-left">
+      <h1 class="page-title">New Tree Survey</h1>
+    </div>
+    <a href="{% url 'ui-my-surveys' %}" class="nav-pill">My Surveys</a>
+  </header>
+
+  <div id="surveyAlert" class="alert" role="alert"></div>
+
+  <form id="newSurveyForm" style="display:grid;gap:14px;" novalidate>
+    <!-- 1. Survey Information -->
+    <section class="section-card">
+      <div class="section-header">
+        <svg class="section-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="8" y="2" width="8" height="4" rx="1"></rect>
+          <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+          <line x1="9" y1="11" x2="15" y2="11"></line>
+          <line x1="9" y1="15" x2="15" y2="15"></line>
+        </svg>
+        <span>1. Survey Information</span>
+      </div>
+
+      <div class="kv-list">
+        <div class="kv-row">
+          <span class="kv-label">Survey ID</span>
+          <span id="displaySurveyId" class="kv-value green">SURV-...</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">Date &amp; Time</span>
+          <span id="displayDateTime" class="kv-value">-</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">Surveyor</span>
+          <span id="displaySurveyor" class="kv-value">-</span>
+        </div>
+      </div>
+
+      <div class="m3-field">
+        <label class="m3-label" for="surveyType">Survey Type</label>
+        <select id="surveyType" name="survey_type" class="m3-control">
+          <option value="TREE_SURVEY" selected>Tree Survey</option>
+          <option value="GENERAL_SURVEY">General Survey</option>
+          <option value="HOUSEHOLD_SURVEY">Household Survey</option>
+        </select>
+      </div>
+
+      <div id="generalSurveyExtra" class="m3-field hidden">
+        <label class="m3-label" for="generalPlotCondition">General Area / Canopy Condition</label>
+        <input id="generalPlotCondition" class="m3-control" type="text" placeholder="e.g., Roadside Avenue / Park Plot" />
+      </div>
+      <div id="householdSurveyExtra" class="field-row-2 hidden">
+        <div class="m3-field">
+          <label class="m3-label" for="householdHeadName">Household Head / Premise</label>
+          <input id="householdHeadName" class="m3-control" type="text" placeholder="e.g., Sharma Residence" />
+        </div>
+        <div class="m3-field">
+          <label class="m3-label" for="householdTreeCount">Total Trees</label>
+          <input id="householdTreeCount" class="m3-control" type="number" min="1" placeholder="e.g., 3" />
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Tree Identification -->
+    <section class="section-card">
+      <div class="section-header">
+        <svg class="section-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7"></rect>
+          <rect x="14" y="3" width="7" height="7"></rect>
+          <rect x="3" y="14" width="7" height="7"></rect>
+          <path d="M14 14h3v3h-3zM17 17h4v4h-4z"></path>
+        </svg>
+        <span>2. Tree Identification</span>
+      </div>
+
+      <div class="kv-row">
+        <span class="kv-label">Tree Tag ID</span>
+        <div class="tag-edit-wrap">
+          <span id="displayTreeTagId" class="kv-value green">TREE-DEL-2026-...</span>
+          <button type="button" id="toggleTagEditBtn" class="tag-edit-btn" title="Edit Tree Tag ID">&#9998;</button>
+        </div>
+      </div>
+
+      <div id="tagEditFieldWrap" class="m3-field hidden">
+        <label class="m3-label" for="treeTagIdInput">Tree Tag ID</label>
+        <input id="treeTagIdInput" class="m3-control" type="text" required />
+      </div>
+
+      <div class="m3-field">
+        <label class="m3-label" for="treeNumberInput">Tree Number</label>
+        <input id="treeNumberInput" class="m3-control" type="text" value="101" required />
+      </div>
+    </section>
+
+    <!-- 3. Tree Details -->
+    <section class="section-card">
+      <div class="section-header">
+        <svg class="section-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="12 2 6 11 10 11 5 18 19 18 14 11 18 11 12 2"></polygon>
+          <line x1="12" y1="18" x2="12" y2="22"></line>
+        </svg>
+        <span>3. Tree Details</span>
+      </div>
+
+      <div class="m3-field">
+        <span class="m3-label">Tree Species</span>
+        <button type="button" id="openSpeciesModalBtn" class="m3-trigger">
+          <span id="selectedSpeciesText">Loading tree species...</span>
+          <span style="color:#64748b;">&#9662;</span>
+        </button>
+        <input type="hidden" id="selectedSpeciesId" />
+      </div>
+
+      <div class="field-row-2">
+        <div class="m3-field">
+          <label class="m3-label" for="heightMeters">Height (Meters)</label>
+          <input id="heightMeters" class="m3-control" type="number" step="0.1" min="0" value="12.0" required />
+        </div>
+        <div class="m3-field">
+          <label class="m3-label" for="trunkGirthCm">Trunk Girth (cm)</label>
+          <input id="trunkGirthCm" class="m3-control" type="number" step="0.1" min="0" value="85.0" required />
+        </div>
+      </div>
+
+      <div class="m3-field">
+        <label class="m3-label" for="canopySpread">Canopy Spread</label>
+        <select id="canopySpread" class="m3-control">
+          <option value="Small (<5m)">Small (&lt;5m)</option>
+          <option value="Medium (5m - 10m)" selected>Medium (5m - 10m)</option>
+          <option value="Large (>10m)">Large (&gt;10m)</option>
+        </select>
+      </div>
+
+      <div class="m3-field">
+        <input id="otherDetails" class="m3-control" type="text" placeholder="Other Details (Optional)" />
+      </div>
+    </section>
+
+    <!-- 4. Tree Health Status -->
+    <section class="section-card">
+      <div class="section-header">
+        <svg class="section-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"></path>
+          <path d="m8.5 8.5 7 7"></path>
+        </svg>
+        <span>4. Tree Health Status</span>
+      </div>
+
+      <div class="health-sublabel">Health Condition</div>
+      <div class="health-pills" id="healthSelector">
+        <button type="button" class="health-pill active" data-health="Healthy">Healthy</button>
+        <button type="button" class="health-pill" data-health="Moderate">Moderate</button>
+        <button type="button" class="health-pill" data-health="Poor">Poor</button>
+        <button type="button" class="health-pill" data-health="Dead">Dead</button>
+      </div>
+      <input type="hidden" id="healthStatusInput" value="Healthy" />
+
+      <div class="m3-field">
+        <input id="healthNotesInput" class="m3-control" type="text" placeholder="Health Observations / Damage Notes" />
+      </div>
+    </section>
+
+    <!-- 5. GPS & Location -->
+    <section class="section-card">
+      <div class="section-header">
+        <svg class="section-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="7"></circle>
+          <circle cx="12" cy="12" r="2.5"></circle>
+          <line x1="12" y1="2" x2="12" y2="5"></line>
+          <line x1="12" y1="19" x2="12" y2="22"></line>
+          <line x1="2" y1="12" x2="5" y2="12"></line>
+          <line x1="19" y1="12" x2="22" y2="12"></line>
+        </svg>
+        <span>5. GPS &amp; Location</span>
+      </div>
+
+      <div class="gps-telemetry-card">
+        <div class="gps-metric">
+          <label class="gps-metric-label" for="latitudeInput">Latitude</label>
+          <div class="gps-metric-input-wrap">
+            <input id="latitudeInput" class="gps-metric-input" type="number" step="0.000001" value="28.631500" required />
+          </div>
+        </div>
+        <div class="gps-metric">
+          <label class="gps-metric-label" for="longitudeInput">Longitude</label>
+          <div class="gps-metric-input-wrap">
+            <input id="longitudeInput" class="gps-metric-input" type="number" step="0.000001" value="77.216700" required />
+          </div>
+        </div>
+        <div class="gps-metric">
+          <label class="gps-metric-label" for="altitudeInput">Altitude</label>
+          <div class="gps-metric-input-wrap">
+            <input id="altitudeInput" class="gps-metric-input" type="number" step="0.1" value="216.0" />
+            <span class="gps-unit">m</span>
+          </div>
+        </div>
+        <div class="gps-metric">
+          <label class="gps-metric-label" for="accuracyInput">GPS Accuracy</label>
+          <div class="gps-metric-input-wrap">
+            <input id="accuracyInput" class="gps-metric-input green" type="number" step="0.1" min="0" value="6.7" />
+            <span class="gps-unit green">m</span>
+          </div>
+        </div>
+      </div>
+
+      <button type="button" id="captureGpsBtn" class="btn-gps-capture">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="7"></circle>
+          <circle cx="12" cy="12" r="2.2" fill="currentColor"></circle>
+          <line x1="12" y1="2" x2="12" y2="5"></line>
+          <line x1="12" y1="19" x2="12" y2="22"></line>
+          <line x1="2" y1="12" x2="5" y2="12"></line>
+          <line x1="19" y1="12" x2="22" y2="12"></line>
+        </svg>
+        <span>Capture &amp; Stabilize GPS Location</span>
+      </button>
+
+      <div class="m3-field">
+        <span class="m3-label">Offline GIS Map Package</span>
+        <button type="button" id="openPackageModalBtn" class="package-trigger">
+          <span class="package-trigger-left">
+            <span class="check-circle-icon">&#10004;</span>
+            <span id="offlinePackageLabel" class="package-title">Offline Area: Delhi Central Zone (10-18)</span>
+          </span>
+          <span class="check-circle-icon">&#10004;</span>
+        </button>
+        <input type="hidden" id="offlineAreaInput" value="Delhi Central Zone (10-18)" />
+        <input type="hidden" id="selectedAreaId" value="" />
+      </div>
+
+      <div class="offline-map-box">
+        <div class="offline-mode-badge">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="1" y1="1" x2="23" y2="23"></line>
+            <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path>
+            <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"></path>
+            <path d="M10.71 5.05A16 16 0 0 1 22.58 9"></path>
+            <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"></path>
+            <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+            <line x1="12" y1="20" x2="12.01" y2="20"></line>
+          </svg>
+          <span>100% Offline GIS Mode</span>
+        </div>
+        <div id="surveyLeafletMap"></div>
+      </div>
+    </section>
+
+    <!-- 6. Tree Photography -->
+    <section class="section-card">
+      <div class="section-header">
+        <svg class="section-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+          <circle cx="12" cy="13" r="4"></circle>
+        </svg>
+        <span>6. Tree Photography</span>
+      </div>
+
+      <div class="photo-actions">
+        <label class="photo-btn camera" for="cameraInput">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+            <circle cx="12" cy="13" r="4"></circle>
+          </svg>
+          <span>Camera</span>
+        </label>
+        <label class="photo-btn gallery" for="galleryInput">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+            <circle cx="8.5" cy="8.5" r="1.5"></circle>
+            <polyline points="21 15 16 10 5 21"></polyline>
+          </svg>
+          <span>Gallery</span>
+        </label>
+      </div>
+      <input id="cameraInput" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" class="hidden" />
+      <input id="galleryInput" type="file" accept="image/jpeg,image/png,image/webp" multiple class="hidden" />
+
+      <div id="photoEmptyBox" class="photo-empty">
+        No photos captured yet. Take tree/trunk photos.
+      </div>
+      <div id="photoPreviewGrid" class="photo-previews hidden"></div>
+    </section>
+
+    <!-- 7. Additional Information -->
+    <section class="section-card">
+      <div class="section-header">
+        <svg class="section-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="3" y1="6" x2="21" y2="6"></line>
+          <line x1="3" y1="12" x2="15" y2="12"></line>
+          <line x1="3" y1="18" x2="18" y2="18"></line>
+        </svg>
+        <span>7. Additional Information</span>
+      </div>
+      <div class="m3-field">
+        <textarea id="remarksInput" class="m3-control" placeholder="Survey Remarks &amp; Observations"></textarea>
+      </div>
+    </section>
+
+    <label class="check-card" for="physicallyMarkedInput">
+      <div>
+        <div style="font-weight: 700; font-size: 14.5px; color: #0f172a;">Tree Physically Marked / Tagged</div>
+        <div style="font-size: 12.5px; color: #64748b; margin-top: 3px; line-height: 1.4;">
+          Confirm that this tree has been physically painted, tagged, or numbered on-site in the field.
+        </div>
+      </div>
+      <input id="physicallyMarkedInput" type="checkbox" />
+    </label>
+
+    <button type="submit" id="saveSurveyBtn" class="btn-save-survey">
+      Save Survey
+    </button>
+  </form>
+</div>
+
+<!-- Species Picker Modal -->
+<div id="speciesModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="speciesModalTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3 id="speciesModalTitle">Select Tree Species</h3>
+      <button type="button" id="closeSpeciesModalBtn" class="modal-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-search-wrap">
+      <input id="speciesSearchInput" type="text" placeholder="Search species or botanical name..." />
+      <button type="button" id="toggleCustomSpeciesBtn" class="custom-entry-btn">
+        <span>+ Custom Species Entry</span>
+        <span>Add New</span>
+      </button>
+    </div>
+
+    <div id="customSpeciesBox" class="custom-entry-form hidden">
+      <input id="customHindiName" type="text" placeholder="Common / Hindi Name (e.g., Parijat)" />
+      <input id="customScientificName" type="text" placeholder="Botanical / Scientific Name (e.g., Nyctanthes arbor-tristis)" />
+      <div style="display: flex; gap: 8px;">
+        <button type="button" id="saveCustomSpeciesBtn" class="btn-primary" style="margin-top: 0;">Save Species</button>
+        <button type="button" id="cancelCustomSpeciesBtn" class="btn-secondary">Cancel</button>
+      </div>
+    </div>
+
+    <div id="speciesList" class="species-list"></div>
+  </div>
+</div>
+
+<!-- Offline GIS Map Package Picker Modal -->
+<div id="packageModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="packageModalTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3 id="packageModalTitle">Offline GIS Map Package</h3>
+      <button type="button" id="closePackageModalBtn" class="modal-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-search-wrap">
+      <a href="{% url 'ui-tile-cutter' %}" class="custom-entry-btn">
+        <span>+ Create Offline Tile Package (TIFF or Custom Coverage)</span>
+        <span>Open &rarr;</span>
+      </a>
+    </div>
+    <div id="packageList" class="species-list"></div>
+  </div>
+</div>
+{% include "myapp/_workspace_end.html" %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+{% include "myapp/_free_map_script.html" %}
+<script>
+  (function () {
+    const loginUrl = "{% url 'ui-login' %}";
+    if (!getAccessToken()) {
+      window.location.replace(loginUrl);
+      return;
+    }
+
+    async function refreshAccessToken() {
+      const refresh = getRefreshToken();
+      if (!refresh) return false;
+      const res = await fetch("/api/auth/token/refresh/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data.access) localStorage.setItem(AUTH_STORAGE_KEYS.access, data.access);
+      if (data.refresh) localStorage.setItem(AUTH_STORAGE_KEYS.refresh, data.refresh);
+      return true;
+    }
+
+    async function authFetch(url, options = {}) {
+      const headers = {
+        ...(options.headers || {}),
+        Authorization: `Bearer ${getAccessToken()}`,
+      };
+      if (!(options.body instanceof FormData) && !headers["Content-Type"]) {
+        headers["Content-Type"] = "application/json";
+      }
+      let res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        const ok = await refreshAccessToken();
+        if (!ok) {
+          clearAuthSession();
+          window.location.replace(loginUrl);
+          return null;
+        }
+        headers.Authorization = `Bearer ${getAccessToken()}`;
+        res = await fetch(url, { ...options, headers });
+      }
+      return res;
+    }
+
+    // Populate Survey ID, Date & Time, Surveyor, Tree Tag ID
+    const nowTs = Date.now();
+    const surveyCode = `SURV-${nowTs}`;
+    const defaultTag = `TREE-DEL-2026-${String(nowTs).slice(-3)}`;
+    document.getElementById("displaySurveyId").textContent = surveyCode;
+    document.getElementById("displayDateTime").textContent = new Date().toISOString().replace("T", " ").slice(0, 19);
+    document.getElementById("displayTreeTagId").textContent = defaultTag;
+    document.getElementById("treeTagIdInput").value = defaultTag;
+
+    document.getElementById("toggleTagEditBtn").addEventListener("click", () => {
+      document.getElementById("tagEditFieldWrap").classList.toggle("hidden");
+    });
+
+    document.getElementById("treeTagIdInput").addEventListener("input", (e) => {
+      document.getElementById("displayTreeTagId").textContent = e.target.value || "-";
+    });
+
+    const cachedUser = JSON.parse(localStorage.getItem(AUTH_STORAGE_KEYS.user) || "{}");
+    document.getElementById("displaySurveyor").textContent =
+      cachedUser.username ? `${cachedUser.username} (${cachedUser.role || "surveyor"})` : (cachedUser.email || "Authenticated User");
+
+    // Survey Type conditional sections
+    const surveyTypeEl = document.getElementById("surveyType");
+    surveyTypeEl.addEventListener("change", () => {
+      document.getElementById("generalSurveyExtra").classList.toggle("hidden", surveyTypeEl.value !== "GENERAL_SURVEY");
+      document.getElementById("householdSurveyExtra").classList.toggle("hidden", surveyTypeEl.value !== "HOUSEHOLD_SURVEY");
+    });
+
+    // Health pill selector
+    document.querySelectorAll("#healthSelector .health-pill").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        document.querySelectorAll("#healthSelector .health-pill").forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+        document.getElementById("healthStatusInput").value = chip.dataset.health;
+      });
+    });
+
+    // Species catalog & modal
+    let allSpecies = [];
+    let selectedSpecies = null;
+    const speciesModal = document.getElementById("speciesModal");
+    const speciesListEl = document.getElementById("speciesList");
+    const speciesSearchInput = document.getElementById("speciesSearchInput");
+
+    function setSelectedSpecies(sp) {
+      selectedSpecies = sp;
+      document.getElementById("selectedSpeciesId").value = sp ? sp.id : "";
+      document.getElementById("selectedSpeciesText").textContent = sp ? sp.display_name : "Select Tree Species";
+    }
+
+    function renderSpeciesList(filterText = "") {
+      const q = filterText.trim().toLowerCase();
+      const filtered = q
+        ? allSpecies.filter(
+            (s) =>
+              s.hindi_name_hinglish.toLowerCase().includes(q) ||
+              s.english_name.toLowerCase().includes(q) ||
+              s.scientific_name.toLowerCase().includes(q)
+          )
+        : allSpecies;
+
+      speciesListEl.innerHTML = "";
+      if (!filtered.length) {
+        speciesListEl.innerHTML = '<div style="padding:18px;text-align:center;color:#64748b;font-size:14px;">No matching species found. Use "+ Custom Species Entry" above.</div>';
+        return;
+      }
+
+      filtered.forEach((sp) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const isSel = selectedSpecies && selectedSpecies.id === sp.id;
+        btn.className = "species-item" + (isSel ? " selected" : "");
+        btn.innerHTML = `
+          <div>
+            <div>${sp.display_name}</div>
+            <div class="species-meta">${sp.english_name} • ${sp.category} • ${sp.growth_form}</div>
+          </div>
+          <span>${isSel ? "&#10004;" : ""}</span>
+        `;
+        btn.addEventListener("click", () => {
+          setSelectedSpecies(sp);
+          speciesModal.classList.add("hidden");
+        });
+        speciesListEl.appendChild(btn);
+      });
+    }
+
+    async function loadSpecies() {
+      const res = await authFetch("/api/v1/trees/species/");
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      allSpecies = (json.data && json.data.species) || [];
+      if (allSpecies.length && !selectedSpecies) {
+        const neem = allSpecies.find((s) => s.hindi_name_hinglish === "Neem") || allSpecies[0];
+        setSelectedSpecies(neem);
+      }
+      renderSpeciesList(speciesSearchInput.value);
+    }
+
+    document.getElementById("openSpeciesModalBtn").addEventListener("click", () => {
+      speciesModal.classList.remove("hidden");
+      renderSpeciesList(speciesSearchInput.value);
+      speciesSearchInput.focus();
+    });
+    document.getElementById("closeSpeciesModalBtn").addEventListener("click", () => {
+      speciesModal.classList.add("hidden");
+    });
+    speciesSearchInput.addEventListener("input", (e) => renderSpeciesList(e.target.value));
+
+    const customBox = document.getElementById("customSpeciesBox");
+    document.getElementById("toggleCustomSpeciesBtn").addEventListener("click", () => {
+      customBox.classList.toggle("hidden");
+    });
+    document.getElementById("cancelCustomSpeciesBtn").addEventListener("click", () => {
+      customBox.classList.add("hidden");
+    });
+
+    document.getElementById("saveCustomSpeciesBtn").addEventListener("click", async () => {
+      const hindi = document.getElementById("customHindiName").value.trim();
+      const sci = document.getElementById("customScientificName").value.trim();
+      if (!hindi || !sci) {
+        alert("Please enter both Common/Hindi Name and Scientific Name.");
+        return;
+      }
+      const res = await authFetch("/api/v1/trees/species/", {
+        method: "POST",
+        body: JSON.stringify({
+          hindi_name_hinglish: hindi,
+          english_name: hindi,
+          scientific_name: sci,
+        }),
+      });
+      if (!res || !res.ok) {
+        alert("Unable to add custom species.");
+        return;
+      }
+      const json = await res.json();
+      const created = json.data;
+      allSpecies.unshift(created);
+      setSelectedSpecies(created);
+      customBox.classList.add("hidden");
+      document.getElementById("customHindiName").value = "";
+      document.getElementById("customScientificName").value = "";
+      speciesModal.classList.add("hidden");
+    });
+
+    // Free Interactive Leaflet Map (OSM Standard / ESRI Satellite / Carto Dark)
+    let surveyMap = null;
+    let surveyMarker = null;
+
+    function initSurveyMap() {
+      const lat = parseFloat(document.getElementById("latitudeInput").value) || 28.6315;
+      const lon = parseFloat(document.getElementById("longitudeInput").value) || 77.2167;
+      surveyMap = createFreeMap("surveyLeafletMap", { center: [lat, lon], zoom: 15 });
+      if (!surveyMap) return;
+      surveyMarker = L.circleMarker([lat, lon], {
+        radius: 9,
+        color: "#ffffff",
+        weight: 2.5,
+        fillColor: "#177838",
+        fillOpacity: 0.95,
+      }).addTo(surveyMap);
+      surveyMap.on("click", (ev) => {
+        document.getElementById("latitudeInput").value = ev.latlng.lat.toFixed(6);
+        document.getElementById("longitudeInput").value = ev.latlng.lng.toFixed(6);
+        drawOfflineMap();
+      });
+    }
+
+    function drawOfflineMap() {
+      if (!surveyMap || !surveyMarker) return;
+      const lat = parseFloat(document.getElementById("latitudeInput").value) || 28.6315;
+      const lon = parseFloat(document.getElementById("longitudeInput").value) || 77.2167;
+      surveyMarker.setLatLng([lat, lon]);
+      surveyMap.setView([lat, lon], surveyMap.getZoom() || 15, { animate: true });
+    }
+
+    document.getElementById("latitudeInput").addEventListener("input", drawOfflineMap);
+    document.getElementById("longitudeInput").addEventListener("input", drawOfflineMap);
+
+    // Offline GIS Map Package Modal (shows default Delhi Central + any generated Pan-India packages)
+    const packageModal = document.getElementById("packageModal");
+    const packageListEl = document.getElementById("packageList");
+    let availablePackages = [];
+
+    function selectOfflinePackage(pkg) {
+      if (pkg && pkg.id) {
+        document.getElementById("selectedAreaId").value = pkg.area || "";
+        document.getElementById("offlineAreaInput").value = pkg.package_name || pkg.area_full_path || "Delhi Central Zone (10-18)";
+        document.getElementById("offlinePackageLabel").textContent = `Offline Area: ${pkg.package_name} (${pkg.min_zoom}-${pkg.max_zoom})`;
+        const bounds = pkg.tile_manifest && pkg.tile_manifest.bounds;
+        if (bounds && bounds.length === 4) {
+          document.getElementById("longitudeInput").value = ((bounds[0] + bounds[2]) / 2).toFixed(6);
+          document.getElementById("latitudeInput").value = ((bounds[1] + bounds[3]) / 2).toFixed(6);
+        }
+      } else {
+        document.getElementById("selectedAreaId").value = "";
+        document.getElementById("offlineAreaInput").value = "Delhi Central Zone (10-18)";
+        document.getElementById("offlinePackageLabel").textContent = "Offline Area: Delhi Central Zone (10-18)";
+      }
+      drawOfflineMap();
+      packageModal.classList.add("hidden");
+    }
+
+    function renderPackageList() {
+      packageListEl.innerHTML = "";
+      const activeName = document.getElementById("offlineAreaInput").value;
+      const defaultBtn = document.createElement("button");
+      defaultBtn.type = "button";
+      defaultBtn.className = "species-item" + (activeName === "Delhi Central Zone (10-18)" ? " selected" : "");
+      defaultBtn.innerHTML = `
+        <div>
+          <div>Delhi Central Zone (10-18)</div>
+          <div class="species-meta">Preloaded Offline GIS Base Package</div>
+        </div>
+        <span>${activeName === "Delhi Central Zone (10-18)" ? "&#10004;" : ""}</span>
+      `;
+      defaultBtn.addEventListener("click", () => selectOfflinePackage(null));
+      packageListEl.appendChild(defaultBtn);
+
+      availablePackages.forEach((p) => {
+        const isSel = activeName === p.package_name;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "species-item" + (isSel ? " selected" : "");
+        btn.innerHTML = `
+          <div>
+            <div>${p.package_name}</div>
+            <div class="species-meta">${p.area_full_path} • z${p.min_zoom}-z${p.max_zoom} • ${p.total_tiles} tiles</div>
+          </div>
+          <span>${isSel ? "&#10004;" : ""}</span>
+        `;
+        btn.addEventListener("click", () => selectOfflinePackage(p));
+        packageListEl.appendChild(btn);
+      });
+    }
+
+    async function loadOfflinePackages() {
+      const res = await authFetch("/api/v1/gis/tile-packages/");
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      availablePackages = (json.data && json.data.results) || [];
+    }
+
+    document.getElementById("openPackageModalBtn").addEventListener("click", async () => {
+      await loadOfflinePackages();
+      renderPackageList();
+      packageModal.classList.remove("hidden");
+    });
+    document.getElementById("closePackageModalBtn").addEventListener("click", () => {
+      packageModal.classList.add("hidden");
+    });
+
+    // GPS Capture & Stabilize
+    document.getElementById("captureGpsBtn").addEventListener("click", () => {
+      if (!navigator.geolocation) {
+        alert("Geolocation is not supported by this browser.");
+        return;
+      }
+      const btn = document.getElementById("captureGpsBtn");
+      const origHtml = btn.innerHTML;
+      btn.textContent = "Stabilizing GPS...";
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          document.getElementById("latitudeInput").value = pos.coords.latitude.toFixed(6);
+          document.getElementById("longitudeInput").value = pos.coords.longitude.toFixed(6);
+          if (pos.coords.altitude !== null && pos.coords.altitude !== undefined) {
+            document.getElementById("altitudeInput").value = Number(pos.coords.altitude).toFixed(1);
+          }
+          document.getElementById("accuracyInput").value = (pos.coords.accuracy || 5.0).toFixed(1);
+          btn.innerHTML = origHtml;
+          drawOfflineMap();
+        },
+        (err) => {
+          btn.innerHTML = origHtml;
+          alert("Could not read browser GPS (" + err.message + "). You can tap Latitude/Longitude/Altitude directly to edit.");
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    });
+
+    // Photo preview & selection
+    let selectedFiles = [];
+    function addSelectedFiles(fileList) {
+      for (const f of fileList) {
+        selectedFiles.push(f);
+      }
+      const emptyBox = document.getElementById("photoEmptyBox");
+      const previewGrid = document.getElementById("photoPreviewGrid");
+      emptyBox.classList.toggle("hidden", selectedFiles.length > 0);
+      previewGrid.classList.toggle("hidden", selectedFiles.length === 0);
+      previewGrid.innerHTML = "";
+      selectedFiles.forEach((f) => {
+        const img = document.createElement("img");
+        img.className = "photo-thumb";
+        img.src = URL.createObjectURL(f);
+        img.alt = f.name;
+        previewGrid.appendChild(img);
+      });
+    }
+
+    document.getElementById("cameraInput").addEventListener("change", (e) => addSelectedFiles(e.target.files));
+    document.getElementById("galleryInput").addEventListener("change", (e) => addSelectedFiles(e.target.files));
+
+    async function uploadPhotoForTree(treeId, file) {
+      const sessionRes = await authFetch("/api/v1/media/upload-sessions/", {
+        method: "POST",
+        body: JSON.stringify({ tree_id: treeId, original_filename: file.name }),
+      });
+      if (!sessionRes || !sessionRes.ok) return;
+      const sessionData = await sessionRes.json();
+      const photoId = sessionData.data.id;
+
+      const formData = new FormData();
+      formData.append("file", file);
+      const putRes = await authFetch(`/api/v1/media/upload-sessions/${photoId}/content/`, {
+        method: "PUT",
+        body: formData,
+      });
+      if (!putRes || !putRes.ok) return;
+
+      await authFetch(`/api/v1/media/upload-sessions/${photoId}/complete/`, {
+        method: "POST",
+        body: JSON.stringify({ tree_id: treeId }),
+      });
+    }
+
+    // Submit New Tree Survey
+    const alertBox = document.getElementById("surveyAlert");
+    const saveBtn = document.getElementById("saveSurveyBtn");
+
+    document.getElementById("newSurveyForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert(alertBox);
+
+      const speciesId = document.getElementById("selectedSpeciesId").value;
+      const areaId = document.getElementById("selectedAreaId").value;
+      const surveyType = surveyTypeEl.value;
+      const payload = {
+        survey_code: surveyCode,
+        survey_type: surveyType,
+        administrative_area_id: areaId || null,
+        tree_tag_id: document.getElementById("treeTagIdInput").value.trim(),
+        tree_number: document.getElementById("treeNumberInput").value.trim(),
+        species_id: speciesId ? parseInt(speciesId, 10) : null,
+        height_m: document.getElementById("heightMeters").value || null,
+        trunk_girth_cm: document.getElementById("trunkGirthCm").value || null,
+        canopy_spread: document.getElementById("canopySpread").value,
+        other_details: document.getElementById("otherDetails").value.trim(),
+        health_status: document.getElementById("healthStatusInput").value,
+        health_notes: document.getElementById("healthNotesInput").value.trim(),
+        offline_area_name: document.getElementById("offlineAreaInput").value.trim(),
+        latitude: document.getElementById("latitudeInput").value,
+        longitude: document.getElementById("longitudeInput").value,
+        altitude_m: document.getElementById("altitudeInput").value || null,
+        horizontal_accuracy_m: document.getElementById("accuracyInput").value || null,
+        satellites_used: 8,
+        remarks: document.getElementById("remarksInput").value.trim(),
+        is_physically_marked: document.getElementById("physicallyMarkedInput").checked,
+        general_survey_data: surveyType === "GENERAL_SURVEY"
+          ? { plot_condition: document.getElementById("generalPlotCondition").value.trim() }
+          : {},
+        household_survey_data: surveyType === "HOUSEHOLD_SURVEY"
+          ? {
+              head_name: document.getElementById("householdHeadName").value.trim(),
+              premise_tree_count: document.getElementById("householdTreeCount").value || null,
+            }
+          : {},
+      };
+
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saving Survey...";
+
+      try {
+        const res = await authFetch("/api/v1/trees/", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!res.ok) {
+          const errMsg = (json.error && json.error.message) || formatApiError(json, "Failed to save survey.");
+          const fieldErrs = json.error && json.error.field_errors ? " — " + formatApiError(json.error.field_errors) : "";
+          showAlert(alertBox, "error", errMsg + fieldErrs);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          return;
+        }
+
+        const treeId = json.data.id;
+        for (const f of selectedFiles) {
+          await uploadPhotoForTree(treeId, f);
+        }
+
+        showAlert(alertBox, "success", `Survey ${json.data.tree_tag_id} saved and synced! Redirecting to My Surveys...`);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        setTimeout(() => {
+          window.location.href = "{% url 'ui-my-surveys' %}";
+        }, 900);
+      } catch (err) {
+        showAlert(alertBox, "error", "Network error while saving survey.");
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Save Survey";
+      }
+    });
+
+    loadSpecies();
+    initSurveyMap();
+    window.addEventListener("resize", () => {
+      if (surveyMap) surveyMap.invalidateSize();
+    });
+  })();
+</script>
+{% endblock %}

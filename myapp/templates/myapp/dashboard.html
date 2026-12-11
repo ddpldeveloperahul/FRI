@@ -1,0 +1,1152 @@
+{% extends "myapp/base.html" %}
+{% block title %}Analytics Dashboard | FRI Tree Census{% endblock %}
+
+{% block extra_styles %}
+<style>
+  .page-shell {
+    align-items: stretch;
+    justify-content: flex-start;
+    padding: 0;
+  }
+
+  .app-layout {
+    width: 100%;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Top Global Navbar with Tree Logo + Login / Signup / Logout */
+  .top-navbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
+  }
+
+  .brand-logo-link {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    text-decoration: none;
+    color: #0f172a;
+  }
+
+  .brand-logo-link:hover {
+    text-decoration: none;
+  }
+
+  .tree-logo-badge {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: linear-gradient(145deg, #0b3b20 0%, #15803d 70%, #0f766e 100%);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 12px rgba(20, 83, 45, 0.25);
+    flex-shrink: 0;
+  }
+
+  .brand-text-wrap {
+    display: grid;
+    line-height: 1.2;
+  }
+
+  .brand-main {
+    font-size: 16.5px;
+    font-weight: 800;
+    color: #0f172a;
+    letter-spacing: -0.2px;
+  }
+
+  .brand-sub {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    font-weight: 600;
+  }
+
+  .navbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .nav-auth-link {
+    padding: 7px 14px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: #ffffff;
+    color: #0f172a;
+    text-decoration: none;
+  }
+
+  .nav-auth-link:hover {
+    background: #f0fdf4;
+    border-color: #86efac;
+    color: #15803d;
+    text-decoration: none;
+  }
+
+  .nav-auth-link.signup {
+    background: #177838;
+    border-color: #177838;
+    color: #ffffff;
+  }
+
+  .nav-auth-link.signup:hover {
+    background: #146630;
+    color: #ffffff;
+  }
+
+  .user-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #14532d;
+  }
+
+  .role-badge {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #177838;
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+  }
+
+  .btn-logout {
+    background: #fef2f2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+    border-radius: 9px;
+    padding: 7px 13px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .btn-logout:hover {
+    background: #fee2e2;
+  }
+
+  /* Body Split: Left Sidebar + Right Analytics Workspace */
+  .workspace-body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 270px 1fr;
+    gap: 0;
+    align-items: start;
+  }
+
+  .btn-sm {
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .btn-sm.green {
+    background: #177838;
+    border-color: #177838;
+    color: #ffffff;
+  }
+
+  .btn-sm.danger {
+    color: #b91c1c;
+    border-color: #fecaca;
+    background: #fef2f2;
+  }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 1000;
+  }
+
+  .modal-card {
+    width: 100%;
+    max-width: 480px;
+    background: #ffffff;
+    border-radius: 18px;
+    padding: 22px;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+    display: grid;
+    gap: 14px;
+  }
+
+  .sidebar-panel {
+    background: #ffffff;
+    border-right: 1px solid var(--border);
+    min-height: calc(100vh - 63px);
+    max-height: calc(100vh - 63px);
+    overflow-y: auto;
+    padding: 18px 14px 28px;
+    display: grid;
+    gap: 12px;
+    align-content: start;
+    position: sticky;
+    top: 63px;
+    z-index: 40;
+  }
+
+  .sidebar-heading {
+    font-size: 11.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.55px;
+    color: var(--text-muted);
+    padding: 0 10px;
+  }
+
+  .sidebar-nav {
+    display: grid;
+    gap: 4px;
+  }
+
+  .side-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #334155;
+    text-decoration: none;
+    transition: background 0.14s, color 0.14s;
+  }
+
+  .side-link svg {
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
+    color: #177838;
+  }
+
+  .side-link:hover {
+    background: #f0fdf4;
+    color: #14532d;
+    text-decoration: none;
+  }
+
+  .side-link.active {
+    background: linear-gradient(135deg, #14532d 0%, #177838 100%);
+    color: #ffffff;
+    box-shadow: 0 4px 12px rgba(20, 83, 45, 0.22);
+  }
+
+  .side-link.active svg {
+    color: #ffffff;
+  }
+
+  .side-link.cta {
+    background: #ecfdf5;
+    border: 1px solid #86efac;
+    color: #15803d;
+    font-weight: 700;
+  }
+
+  /* Main Workspace */
+  .dashboard-main {
+    padding: 20px 22px 40px;
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+  }
+
+  .hero-banner {
+    background: linear-gradient(135deg, #0b3b20 0%, #14532d 60%, #0f766e 100%);
+    color: #ffffff;
+    border-radius: 18px;
+    padding: 20px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+  }
+
+  .hero-banner h1 {
+    margin: 0 0 4px;
+    font-size: 21px;
+  }
+
+  .hero-banner p {
+    margin: 0;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.85);
+  }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 12px;
+  }
+
+  .kpi-card {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px 18px;
+    display: grid;
+    gap: 6px;
+    text-decoration: none;
+    color: inherit;
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.035);
+    transition: transform 0.12s, border-color 0.15s;
+  }
+
+  a.kpi-card:hover {
+    transform: translateY(-2px);
+    border-color: #16a34a;
+    text-decoration: none;
+  }
+
+  .kpi-label {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--text-muted);
+  }
+
+  .kpi-value {
+    font-size: 28px;
+    font-weight: 800;
+    color: #0f172a;
+    line-height: 1.1;
+  }
+
+  .kpi-value.green {
+    color: #15803d;
+  }
+
+  .kpi-value.amber {
+    color: #b45309;
+  }
+
+  .kpi-value.blue {
+    color: #1d4ed8;
+  }
+
+  .kpi-sub {
+    font-size: 12px;
+    color: #64748b;
+    font-weight: 600;
+  }
+
+  .analytics-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+    display: grid;
+    gap: 14px;
+  }
+
+  .card h2 {
+    margin: 0;
+    font-size: 17px;
+  }
+
+  .card p.card-sub {
+    margin: 2px 0 0;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  /* Bar Chart Rows */
+  .progress-row {
+    display: grid;
+    gap: 5px;
+    font-size: 13px;
+  }
+
+  .progress-head {
+    display: flex;
+    justify-content: space-between;
+    font-weight: 600;
+  }
+
+  .progress-track {
+    height: 10px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.3s ease;
+  }
+
+  /* 7-Day Trend Bar Chart */
+  .trend-bars {
+    height: 165px;
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 10px;
+    align-items: end;
+    padding-top: 16px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .trend-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    height: 100%;
+    justify-content: flex-end;
+  }
+
+  .trend-count {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #15803d;
+  }
+
+  .trend-bar {
+    width: 100%;
+    max-width: 34px;
+    min-height: 6px;
+    border-radius: 8px 8px 0 0;
+    background: linear-gradient(180deg, #22c55e 0%, #15803d 100%);
+  }
+
+  .trend-lbl {
+    font-size: 11px;
+    color: #64748b;
+    padding-bottom: 6px;
+  }
+
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  .data-table th,
+  .data-table td {
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+
+  .data-table th {
+    font-weight: 700;
+    color: var(--text-muted);
+    background: var(--surface-muted);
+  }
+
+  .badge {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .badge-green {
+    background: #dcfce7;
+    color: #166534;
+  }
+
+  .badge-amber {
+    background: #fef3c7;
+    color: #92400e;
+  }
+
+  .badge-red {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+
+  .dash-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  @media (max-width: 980px) {
+    .workspace-body {
+      grid-template-columns: 1fr;
+    }
+
+    .sidebar-panel {
+      position: static;
+      min-height: auto;
+      border-right: none;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .sidebar-nav {
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    }
+
+    .analytics-row,
+    .dash-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="app-layout">
+  <!-- Top Navbar with Tree Logo + Login / Signup / Logout -->
+  <header class="top-navbar">
+    <a href="{% url 'ui-dashboard' %}" class="brand-logo-link">
+      <span class="tree-logo-badge" aria-hidden="true">
+        <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+          stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="12 2 6 10 10 10 5 17 19 17 14 10 18 10 12 2"></polygon>
+          <line x1="12" y1="17" x2="12" y2="22"></line>
+          <line x1="8" y1="22" x2="16" y2="22"></line>
+        </svg>
+      </span>
+      <span class="brand-text-wrap">
+        <span class="brand-main">FRI Tree Census</span>
+        <span class="brand-sub">GIS &amp; Analytics Platform</span>
+      </span>
+    </a>
+
+    <div class="navbar-right">
+      <div id="navGuestActions" style="display:flex;align-items:center;gap:10px;">
+        <a href="{% url 'ui-login' %}" class="nav-auth-link">Login</a>
+        <a href="{% url 'ui-signup' %}" class="nav-auth-link signup">Sign Up</a>
+      </div>
+      <div id="navAuthActions" class="hidden" style="display:flex;align-items:center;gap:10px;">
+        <a href="{% url 'ui-profile' %}" class="user-chip" style="text-decoration:none;">
+          <span id="headerUsername">User</span>
+          <span id="headerRole" class="role-badge">surveyor</span>
+        </a>
+        <button type="button" id="logoutBtn" class="btn-logout">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="workspace-body">
+    <!-- Left Sidebar: Role-Filtered Tree Census Platform Modules -->
+    {% include "myapp/_sidebar.html" with active_nav="dashboard" %}
+
+    <!-- Right Main Workspace -->
+    <main class="dashboard-main">
+      <div id="dashAlert" class="alert" role="alert"></div>
+
+      <!-- Top Welcome & Scope Banner -->
+      <section class="hero-banner">
+        <div>
+          <h1 id="dashHeroTitle">Tree Census Analytics Overview</h1>
+          <p id="headerEmail">Loading account &amp; analytics...</p>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a href="{% url 'ui-new-survey' %}" data-surveyor-only="true"
+            style="background:rgba(255,255,255,0.16);color:#fff;border:1px solid rgba(255,255,255,0.3);padding:9px 15px;border-radius:10px;font-size:13px;font-weight:700;">
+            + New Tree Survey
+          </a>
+        </div>
+      </section>
+
+      <!-- KPI Totals Strip (Role-Filtered) -->
+      <section class="kpi-grid">
+        <a href="{% url 'ui-my-surveys' %}" class="kpi-card">
+          <span class="kpi-label" id="kpiTreesLabel">Total Trees</span>
+          <span class="kpi-value green" id="kpiTotalTrees">0</span>
+          <span class="kpi-sub" id="kpiTodayTrees">Today: +0</span>
+        </a>
+        <a href="{% url 'ui-team-hierarchy' %}" class="kpi-card" id="cardTotalSupervisors">
+          <span class="kpi-label">Total Supervisors</span>
+          <span class="kpi-value blue" id="kpiTotalSupervisors">0</span>
+          <span class="kpi-sub">Click to manage / drill down</span>
+        </a>
+        <a href="{% url 'ui-team-hierarchy' %}" class="kpi-card" id="cardTotalSurveyors">
+          <span class="kpi-label" id="kpiSurveyorsLabel">Total Surveyors</span>
+          <span class="kpi-value" id="kpiTotalSurveyors">0</span>
+          <span class="kpi-sub">Active field team</span>
+        </a>
+        <a href="{% url 'ui-validation' %}" class="kpi-card" id="cardPendingReview">
+          <span class="kpi-label">Pending Review</span>
+          <span class="kpi-value amber" id="kpiPendingReview">0</span>
+          <span class="kpi-sub" id="kpiApprovedSub">Approved: 0</span>
+        </a>
+        <a href="{% url 'ui-admin-portal' %}" class="kpi-card" id="cardTreeSpecies">
+          <span class="kpi-label">Tree Species</span>
+          <span class="kpi-value green" id="kpiTotalSpecies">0</span>
+          <span class="kpi-sub">Indian catalog + custom</span>
+        </a>
+      </section>
+
+      <!-- Surveyor Only: My Reporting Supervisor Card -->
+      <section class="card hidden" id="mySupervisorCard">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <div>
+            <h2>My Reporting Supervisor</h2>
+            <p class="card-sub">Supervisor overseeing your tree census submissions.</p>
+          </div>
+          <span class="badge badge-green" id="mySupStatusBadge">Assigned</span>
+        </div>
+        <div id="mySupervisorDetails"
+          style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;font-size:13.5px;">
+        </div>
+      </section>
+
+      <!-- Supervisor Only: Team Surveyors Management (Add / Edit / Delete) -->
+      <section class="card hidden" id="supervisorTeamCard">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <div>
+            <h2>My Team Surveyors</h2>
+            <p class="card-sub">Add, edit, delete, or inspect surveys for surveyors under you.</p>
+          </div>
+          <button type="button" id="dashAddSurveyorBtn" class="btn-sm green" style="padding:9px 14px;font-size:13px;">+
+            Add Surveyor</button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Surveyor</th>
+                <th>Mobile</th>
+                <th>Total Surveys</th>
+                <th>Approved / Pending</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="dashSurveyorsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Analytics Charts Row -->
+      <div class="analytics-row">
+        <section class="card">
+          <div>
+            <h2>Tree Health &amp; Survey Type Analytics</h2>
+            <p class="card-sub">Distribution across health conditions and census modes.</p>
+          </div>
+          <div id="healthBarsContainer" style="display:grid;gap:10px;"></div>
+          <div id="surveyTypeSummary"
+            style="display:flex;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid #e2e8f0;font-size:12px;">
+          </div>
+        </section>
+
+        <section class="card">
+          <div>
+            <h2>Last 7 Days Survey Capture Trend</h2>
+            <p class="card-sub">Daily tree observations synced to PostGIS.</p>
+          </div>
+          <div class="trend-bars" id="dailyTrendBars"></div>
+        </section>
+      </div>
+
+      <!-- Supervisors / Top Species + Recent Submissions -->
+      <div class="analytics-row">
+        <section class="card" id="supLeaderboardCard">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <h2 id="supBoardTitle">Supervisors Performance</h2>
+            <a href="{% url 'ui-team-hierarchy' %}" style="font-size:12.5px;">View All &rarr;</a>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Supervisor</th>
+                  <th>Surveyors</th>
+                  <th>Surveys</th>
+                </tr>
+              </thead>
+              <tbody id="supTableBody"></tbody>
+            </table>
+          </div>
+          <div style="border-top:1px solid #e2e8f0;padding-top:10px;">
+            <strong style="font-size:13px;">Top Surveyed Species</strong>
+            <div id="topSpeciesPills" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;"></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <h2>Recent Tree Surveys</h2>
+            <a href="{% url 'ui-my-surveys' %}" style="font-size:12.5px;">Open List &rarr;</a>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Tag ID</th>
+                  <th>Species</th>
+                  <th>Surveyor</th>
+                  <th>Health</th>
+                </tr>
+              </thead>
+              <tbody id="recentTreesBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- Supervisor Modal: Add / Edit Surveyor -->
+<div id="dashSurveyorModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <h3 style="margin:0;font-size:17px;" id="dashSrvModalTitle">Add Surveyor</h3>
+      <button type="button" id="closeDashSrvModalBtn"
+        style="border:none;background:transparent;font-size:22px;cursor:pointer;">&times;</button>
+    </div>
+    <form id="dashSurveyorForm" class="field-grid" novalidate>
+      <input type="hidden" id="dashSrvEditId" value="" />
+      <div class="field">
+        <label for="dSrvUsername">Username</label>
+        <input id="dSrvUsername" type="text" required />
+      </div>
+      <div class="field" id="dSrvEmailWrap">
+        <label for="dSrvEmail">Email</label>
+        <input id="dSrvEmail" type="email" required />
+      </div>
+      <div class="field">
+        <label for="dSrvMobile">Mobile Number</label>
+        <input id="dSrvMobile" type="text" required />
+      </div>
+      <div class="field-row-2">
+        <div class="field">
+          <label for="dSrvFirstName">First Name</label>
+          <input id="dSrvFirstName" type="text" />
+        </div>
+        <div class="field">
+          <label for="dSrvLastName">Last Name</label>
+          <input id="dSrvLastName" type="text" />
+        </div>
+      </div>
+      <div class="field-row-2">
+        <div class="field">
+          <label for="dSrvPassword">Password</label>
+          <input id="dSrvPassword" type="password" placeholder="Optional when editing" />
+        </div>
+        <div class="field">
+          <label for="dSrvActive">Active</label>
+          <select id="dSrvActive">
+            <option value="true">Active</option>
+            <option value="false">Inactive</option>
+          </select>
+        </div>
+      </div>
+      <button type="submit" class="btn-primary">Save Surveyor</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  (function () {
+    const loginUrl = "{% url 'ui-login' %}";
+    const guestActions = document.getElementById("navGuestActions");
+    const authActions = document.getElementById("navAuthActions");
+
+    function syncNavbarAuthState() {
+      const isLoggedIn = Boolean(getAccessToken());
+      if (guestActions) guestActions.classList.toggle("hidden", isLoggedIn);
+      if (authActions) authActions.classList.toggle("hidden", !isLoggedIn);
+      return isLoggedIn;
+    }
+
+    if (!syncNavbarAuthState()) {
+      window.location.replace(loginUrl);
+      return;
+    }
+
+    async function refreshAccessToken() {
+      const refresh = getRefreshToken();
+      if (!refresh) return false;
+      try {
+        const res = await fetch("/api/auth/token/refresh/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh }),
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        if (data.access) localStorage.setItem(AUTH_STORAGE_KEYS.access, data.access);
+        if (data.refresh) localStorage.setItem(AUTH_STORAGE_KEYS.refresh, data.refresh);
+        return true;
+      } catch (err) {
+        return false;
+      }
+    }
+
+    async function authFetch(url, options = {}) {
+      const headers = {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+        Authorization: `Bearer ${getAccessToken()}`,
+      };
+      let res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        const refreshed = await refreshAccessToken();
+        if (!refreshed) {
+          clearAuthSession();
+          window.location.replace(loginUrl);
+          return null;
+        }
+        headers.Authorization = `Bearer ${getAccessToken()}`;
+        res = await fetch(url, { ...options, headers });
+      }
+      return res;
+    }
+
+    function populateUser(user) {
+      document.getElementById("headerUsername").textContent = user.username || "User";
+      document.getElementById("headerRole").textContent = (user.is_superuser || user.role === "superadmin") ? "admin" : (user.role || "surveyor");
+      document.getElementById("headerEmail").textContent = `${user.email} • ${user.mobile_number || ""}`;
+    }
+
+    const cachedUser = localStorage.getItem(AUTH_STORAGE_KEYS.user);
+    if (cachedUser) {
+      try {
+        populateUser(JSON.parse(cachedUser));
+      } catch (e) { }
+    }
+
+    async function loadProfile() {
+      const res = await authFetch("/api/auth/profile/");
+      if (!res) return;
+      if (res.ok) {
+        const user = await res.json();
+        localStorage.setItem(AUTH_STORAGE_KEYS.user, JSON.stringify(user));
+        populateUser(user);
+        if (window.applyRoleSidebarFilter) window.applyRoleSidebarFilter(user);
+        if (typeof applySurveyorOnlyVisibility === "function") applySurveyorOnlyVisibility();
+      }
+    }
+
+    function applyRoleVisibility(roleStr, isSuperuser) {
+      const r = (isSuperuser ? "admin" : (roleStr || "surveyor")).toLowerCase();
+      const isAdmin = r === "admin";
+      const isSupervisor = r === "supervisor";
+      const isSurveyor = !isAdmin && !isSupervisor;
+
+      document.getElementById("cardTotalSupervisors").classList.toggle("hidden", !isAdmin);
+      document.getElementById("cardTotalSurveyors").classList.toggle("hidden", isSurveyor);
+      document.getElementById("cardTreeSpecies").classList.toggle("hidden", !isAdmin);
+      document.getElementById("supLeaderboardCard").classList.toggle("hidden", !isAdmin);
+
+      document.getElementById("supervisorTeamCard").classList.toggle("hidden", !isSupervisor);
+      document.getElementById("mySupervisorCard").classList.toggle("hidden", !isSurveyor);
+
+      if (isSupervisor) {
+        document.getElementById("dashHeroTitle").textContent = "Supervisor Team Dashboard";
+        document.getElementById("kpiTreesLabel").textContent = "Team Total Trees";
+        document.getElementById("kpiSurveyorsLabel").textContent = "My Surveyors";
+      } else if (isSurveyor) {
+        document.getElementById("dashHeroTitle").textContent = "My Surveyor Dashboard";
+        document.getElementById("kpiTreesLabel").textContent = "My Total Surveys";
+      } else {
+        document.getElementById("dashHeroTitle").textContent = "Admin Analytics Dashboard";
+      }
+      return r;
+    }
+
+    function renderSupervisorTeamTable(surveyors) {
+      const tbody = document.getElementById("dashSurveyorsBody");
+      if (!tbody) return;
+      tbody.innerHTML = "";
+      if (!surveyors || !surveyors.length) {
+        tbody.innerHTML = '<tr><td colspan="5" style="color:#64748b;">No surveyors assigned under you yet. Click "+ Add Surveyor" to add one.</td></tr>';
+        return;
+      }
+      surveyors.forEach((srv) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${srv.username}</strong><div style="font-size:11px;color:#64748b;">${srv.email}</div></td>
+          <td>${srv.mobile_number}</td>
+          <td><strong>${srv.survey_count}</strong></td>
+          <td>${srv.approved_count} / ${srv.pending_count}</td>
+          <td style="white-space:nowrap;">
+            <a href="{% url 'ui-team-hierarchy' %}" class="btn-sm green">Surveys</a>
+            <button type="button" class="btn-sm edit-d-srv">Edit</button>
+            <button type="button" class="btn-sm danger del-d-srv">Delete</button>
+          </td>
+        `;
+        tr.querySelector(".edit-d-srv").addEventListener("click", () => openDashSurveyorModal(srv));
+        tr.querySelector(".del-d-srv").addEventListener("click", async () => {
+          if (!confirm(`Delete surveyor "${srv.username}"?`)) return;
+          const r = await authFetch(`/api/v1/hierarchy/surveyors/${srv.id}/`, { method: "DELETE" });
+          if (r && r.ok) {
+            showAlert(document.getElementById("dashAlert"), "success", `Deleted surveyor ${srv.username}.`);
+            loadDashboardAnalytics();
+          }
+        });
+        tbody.appendChild(tr);
+      });
+    }
+
+    function renderMySupervisorCard(sup) {
+      const box = document.getElementById("mySupervisorDetails");
+      const badge = document.getElementById("mySupStatusBadge");
+      if (!box) return;
+      if (!sup) {
+        badge.textContent = "Unassigned";
+        badge.className = "badge badge-amber";
+        box.innerHTML = '<div style="color:#64748b;">No reporting supervisor assigned yet.</div>';
+        return;
+      }
+      badge.textContent = "Assigned";
+      badge.className = "badge badge-green";
+      const fullName = [sup.first_name, sup.last_name].filter(Boolean).join(" ").trim() || sup.username;
+      box.innerHTML = `
+        <div><strong>Supervisor Name:</strong><br/>${fullName} (@${sup.username})</div>
+        <div><strong>Email:</strong><br/>${sup.email}</div>
+        <div><strong>Mobile Number:</strong><br/>${sup.mobile_number}</div>
+      `;
+    }
+
+    const dashSrvModal = document.getElementById("dashSurveyorModal");
+    function openDashSurveyorModal(existing = null) {
+      document.getElementById("dashSrvEditId").value = existing ? existing.id : "";
+      document.getElementById("dashSrvModalTitle").textContent = existing ? `Edit Surveyor: ${existing.username}` : "Add Surveyor";
+      document.getElementById("dSrvEmailWrap").classList.toggle("hidden", !!existing);
+      document.getElementById("dSrvUsername").value = existing ? existing.username : "";
+      document.getElementById("dSrvEmail").value = existing ? existing.email : "";
+      document.getElementById("dSrvMobile").value = existing ? existing.mobile_number : "";
+      document.getElementById("dSrvFirstName").value = existing ? (existing.first_name || "") : "";
+      document.getElementById("dSrvLastName").value = existing ? (existing.last_name || "") : "";
+      document.getElementById("dSrvPassword").value = "";
+      document.getElementById("dSrvActive").value = existing && existing.is_active === false ? "false" : "true";
+      dashSrvModal.classList.remove("hidden");
+    }
+
+    document.getElementById("dashAddSurveyorBtn").addEventListener("click", () => openDashSurveyorModal(null));
+    document.getElementById("closeDashSrvModalBtn").addEventListener("click", () => dashSrvModal.classList.add("hidden"));
+
+    document.getElementById("dashSurveyorForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const alertBox = document.getElementById("dashAlert");
+      hideAlert(alertBox);
+      const editId = document.getElementById("dashSrvEditId").value;
+      const payload = {
+        username: document.getElementById("dSrvUsername").value.trim(),
+        mobile_number: document.getElementById("dSrvMobile").value.trim(),
+        first_name: document.getElementById("dSrvFirstName").value.trim(),
+        last_name: document.getElementById("dSrvLastName").value.trim(),
+        is_active: document.getElementById("dSrvActive").value === "true",
+      };
+      const pw = document.getElementById("dSrvPassword").value;
+      if (pw) payload.password = pw;
+      if (!editId) payload.email = document.getElementById("dSrvEmail").value.trim();
+
+      const url = editId ? `/api/v1/hierarchy/surveyors/${editId}/` : "/api/v1/hierarchy/surveyors/";
+      const method = editId ? "PATCH" : "POST";
+      const res = await authFetch(url, { method, body: JSON.stringify(payload) });
+      if (!res) return;
+      const json = await res.json();
+      if (!res.ok) {
+        const msg = (json.error && json.error.message) || "Failed to save surveyor.";
+        const fieldMsg = json.error && json.error.field_errors ? " — " + formatApiError(json.error.field_errors) : "";
+        showAlert(alertBox, "error", msg + fieldMsg);
+        return;
+      }
+      dashSrvModal.classList.add("hidden");
+      showAlert(alertBox, "success", `Saved surveyor ${json.data.username}.`);
+      loadDashboardAnalytics();
+    });
+
+    function renderAnalytics(d, currentRole) {
+      const totals = d.totals || {};
+      document.getElementById("kpiTotalTrees").textContent = totals.total_trees ?? 0;
+      document.getElementById("kpiTodayTrees").textContent = `Today: +${totals.today_trees ?? 0}`;
+      document.getElementById("kpiTotalSupervisors").textContent = totals.total_supervisors ?? 0;
+      document.getElementById("kpiTotalSurveyors").textContent = totals.total_surveyors ?? 0;
+      document.getElementById("kpiPendingReview").textContent = totals.pending_review ?? 0;
+      document.getElementById("kpiApprovedSub").textContent = `Approved: ${totals.approved_trees ?? 0}`;
+      document.getElementById("kpiTotalSpecies").textContent = totals.total_species ?? 0;
+
+      if (currentRole === "supervisor") {
+        renderSupervisorTeamTable(d.my_surveyors || []);
+      } else if (currentRole === "surveyor") {
+        renderMySupervisorCard(d.my_supervisor || null);
+      }
+
+      // Health progress bars
+      const healthColors = {
+        Healthy: "#16a34a",
+        Moderate: "#eab308",
+        Poor: "#ea580c",
+        Dead: "#dc2626",
+      };
+      const hb = d.health_breakdown || {};
+      const totalTrees = Math.max(totals.total_trees || 0, 1);
+      const hbEl = document.getElementById("healthBarsContainer");
+      hbEl.innerHTML = Object.keys(healthColors)
+        .map((key) => {
+          const val = hb[key] || 0;
+          const pct = totals.total_trees ? Math.round((val / totalTrees) * 100) : 0;
+          return `
+            <div class="progress-row">
+              <div class="progress-head">
+                <span>${key}</span>
+                <span>${val} (${pct}%)</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" style="width:${pct}%;background:${healthColors[key]};"></div>
+              </div>
+            </div>`;
+        })
+        .join("");
+
+      const stb = d.survey_type_breakdown || {};
+      document.getElementById("surveyTypeSummary").innerHTML = Object.entries(stb)
+        .map(([k, v]) => `<span class="badge badge-green">${k.replace("_", " ")}: ${v}</span>`)
+        .join("");
+
+      // 7-day trend chart
+      const trend = d.daily_trend || [];
+      const maxDay = Math.max(...trend.map((x) => x.count || 0), 1);
+      document.getElementById("dailyTrendBars").innerHTML = trend
+        .map((day) => {
+          const hPct = Math.max(Math.round(((day.count || 0) / maxDay) * 100), day.count ? 12 : 5);
+          return `
+            <div class="trend-col" title="${day.date}: ${day.count} trees">
+              <span class="trend-count">${day.count}</span>
+              <div class="trend-bar" style="height:${hPct}%;"></div>
+              <span class="trend-lbl">${day.label}</span>
+            </div>`;
+        })
+        .join("");
+
+      // Supervisors leaderboard
+      const supBody = document.getElementById("supTableBody");
+      const sups = d.top_supervisors || [];
+      if (sups.length) {
+        supBody.innerHTML = sups
+          .map(
+            (s) => `
+            <tr>
+              <td><strong>${s.username}</strong><div style="font-size:11px;color:#64748b;">${s.email}</div></td>
+              <td>${s.surveyor_count}</td>
+              <td><strong>${s.survey_count}</strong></td>
+            </tr>`
+          )
+          .join("");
+      } else {
+        supBody.innerHTML = '<tr><td colspan="3" style="color:#64748b;">No supervisor breakdown for this role or no supervisors created yet.</td></tr>';
+      }
+
+      // Top species pills
+      const spEl = document.getElementById("topSpeciesPills");
+      const topSp = d.top_species || [];
+      spEl.innerHTML = topSp.length
+        ? topSp.map((s) => `<span class="badge badge-green">${s.name} • ${s.count}</span>`).join("")
+        : '<span style="font-size:12px;color:#64748b;">No species surveyed yet.</span>';
+
+      // Recent surveys table
+      const recentBody = document.getElementById("recentTreesBody");
+      const recents = d.recent_trees || [];
+      recentBody.innerHTML = recents.length
+        ? recents
+          .map(
+            (t) => {
+              const photoUrl = t.photos && t.photos.length && t.photos[0].file_url;
+              const thumbHtml = photoUrl
+                ? `<img src="${photoUrl}" alt="${t.species_display}" style="width:32px;height:32px;border-radius:7px;object-fit:cover;border:1px solid #cbd5e1;flex-shrink:0;" />`
+                : `<span style="width:32px;height:32px;border-radius:7px;background:#f1f5f9;border:1px dashed #cbd5e1;display:inline-flex;align-items:center;justify-content:center;color:#94a3b8;font-size:13px;flex-shrink:0;">&#127795;</span>`;
+              return `
+              <tr>
+                <td><div style="display:flex;align-items:center;gap:8px;">${thumbHtml}<strong>${t.tree_tag_id}</strong></div></td>
+                <td>${t.species_display}</td>
+                <td>${t.surveyor_username}</td>
+                <td><span class="badge badge-green">${t.health_status}</span></td>
+              </tr>`;
+            }
+          )
+          .join("")
+        : '<tr><td colspan="4" style="color:#64748b;">No tree observations recorded yet.</td></tr>';
+    }
+
+    async function loadDashboardAnalytics() {
+      let currentRole = "surveyor";
+      try {
+        const u = JSON.parse(localStorage.getItem(AUTH_STORAGE_KEYS.user) || "{}");
+        currentRole = applyRoleVisibility(u.role, u.is_superuser);
+      } catch (e) { }
+
+      const endpoint = currentRole === "supervisor"
+        ? "/api/v1/dashboard/supervisor/"
+        : currentRole === "surveyor"
+          ? "/api/v1/dashboard/surveyor/"
+          : "/api/v1/dashboard/analytics/";
+
+      const res = await authFetch(endpoint);
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      if (json && json.data) renderAnalytics(json.data, currentRole);
+    }
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      const refresh = getRefreshToken();
+      if (refresh) {
+        try {
+          await authFetch("/api/auth/logout/", {
+            method: "POST",
+            body: JSON.stringify({ refresh }),
+          });
+        } catch (err) {
+          // Proceed with local logout even if network call fails.
+        }
+      }
+      clearAuthSession();
+      window.location.href = `${loginUrl}?logged_out=1`;
+    });
+
+    loadProfile();
+    loadDashboardAnalytics();
+  })();
+</script>
+{% endblock %}

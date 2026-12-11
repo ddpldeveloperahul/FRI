@@ -1,0 +1,635 @@
+{% extends "myapp/base.html" %}
+{% block title %}Catalog, Users &amp; Audit Portal | FRI Tree Census{% endblock %}
+
+{% block extra_styles %}
+<style>
+  .page-shell {
+    align-items: flex-start;
+    padding: 20px 16px 40px;
+  }
+
+  .portal-shell {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto;
+    display: grid;
+    gap: 16px;
+  }
+
+  .top-nav {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+  }
+
+  .back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 13px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-muted);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .back-btn:hover {
+    background: #ecfdf5;
+    text-decoration: none;
+  }
+
+  .portal-tabs {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .tab-btn {
+    padding: 9px 16px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: #ffffff;
+    color: var(--text-muted);
+    font-size: 13.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .tab-btn.active {
+    background: #177838;
+    border-color: #177838;
+    color: #ffffff;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+    display: grid;
+    gap: 14px;
+  }
+
+  .split-2 {
+    display: grid;
+    grid-template-columns: 1.25fr 0.75fr;
+    gap: 16px;
+    align-items: start;
+  }
+
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  .data-table th,
+  .data-table td {
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .data-table th {
+    color: var(--text-muted);
+    font-weight: 700;
+    background: var(--surface-muted);
+  }
+
+  .btn-sm {
+    padding: 5px 9px;
+    border-radius: 7px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .btn-sm.danger {
+    color: #b91c1c;
+    border-color: #fecaca;
+    background: #fef2f2;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  @media (max-width: 880px) {
+    .split-2 {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+{% include "myapp/_workspace_start.html" with active_nav="admin_portal" %}
+<div class="portal-shell">
+  <nav class="top-nav">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div>
+        <h1 style="margin:0;font-size:19px;">Species Catalog, User Roles &amp; Audit Trail</h1>
+        <div style="font-size:12px;color:var(--text-muted);">
+          `/api/v1/trees/species/` • `/api/v1/admin/users/` • `/api/v1/audit/events/`
+        </div>
+      </div>
+    </div>
+    <div class="portal-tabs">
+      <button type="button" class="tab-btn active" data-tab="speciesTab">Tree Species (91+)</button>
+      <button type="button" class="tab-btn" data-tab="usersTab">Users &amp; Roles</button>
+      <button type="button" class="tab-btn" data-tab="auditTab">Audit Log</button>
+    </div>
+  </nav>
+
+  <div id="portalAlert" class="alert" role="alert"></div>
+
+  <!-- Tab 1: Species Catalog -->
+  <div id="speciesTab" class="tab-pane split-2">
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h2 style="margin:0;font-size:17px;">Indian Tree Species (<span id="speciesCountBadge">0</span>)</h2>
+        <input id="speciesFilterInput" type="text" placeholder="Search Hindi / English / Scientific..."
+          style="width:240px;padding:8px 11px;font-size:13px;" />
+      </div>
+      <div style="max-height:540px;overflow-y:auto;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Display Name</th>
+              <th>Category</th>
+              <th>Type</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="speciesTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h2 style="margin:0;font-size:17px;" id="spFormTitle">Add Tree Species</h2>
+        <button type="button" id="cancelSpEditBtn" class="btn-sm hidden">Cancel</button>
+      </div>
+      <form id="speciesForm" class="field-grid" novalidate>
+        <input type="hidden" id="editSpId" value="" />
+        <div class="field">
+          <label for="spHindiInput">Hindi / Hinglish Name</label>
+          <input id="spHindiInput" type="text" placeholder="e.g., Neem" required />
+        </div>
+        <div class="field">
+          <label for="spEnglishInput">English Name</label>
+          <input id="spEnglishInput" type="text" placeholder="e.g., Neem" />
+        </div>
+        <div class="field">
+          <label for="spSciInput">Scientific Name</label>
+          <input id="spSciInput" type="text" placeholder="e.g., Azadirachta indica" required />
+        </div>
+        <div class="field-row-2">
+          <div class="field">
+            <label for="spCategoryInput">Category</label>
+            <input id="spCategoryInput" type="text" value="Native" />
+          </div>
+          <div class="field">
+            <label for="spGrowthInput">Growth Form</label>
+            <input id="spGrowthInput" type="text" value="Tree" />
+          </div>
+        </div>
+        <button type="submit" id="saveSpBtn" class="btn-primary">Save Species</button>
+      </form>
+    </section>
+  </div>
+
+  <!-- Tab 2: Users & Roles (Supervisor / SuperAdmin) -->
+  <div id="usersTab" class="tab-pane hidden split-2">
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h2 style="margin:0;font-size:17px;">Platform Users</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input id="userSearchInput" type="text" placeholder="Search email / username..."
+            style="width:190px;padding:7px 10px;font-size:13px;" />
+          <select id="userRoleFilter" style="width:auto;padding:7px 10px;font-size:13px;">
+            <option value="">All Roles</option>
+            <option value="surveyor">Surveyor</option>
+            <option value="supervisor">Supervisor</option>
+            <option value="superadmin">Admin</option>
+          </select>
+        </div>
+      </div>
+      <div id="usersRestrictedNote" class="hidden" style="color:#b91c1c;font-size:13px;">
+        Only Supervisors or Admins can view platform users.
+      </div>
+      <div style="max-height:540px;overflow-y:auto;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Mobile</th>
+              <th>Role</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="usersTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" id="userEditorCard">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h2 style="margin:0;font-size:17px;" id="usrFormTitle">Create User (Admin)</h2>
+        <button type="button" id="cancelUsrEditBtn" class="btn-sm hidden">Cancel</button>
+      </div>
+      <div id="superadminUserNote" class="hidden" style="color:#64748b;font-size:13px;">
+        Only Admins can create or modify user roles.
+      </div>
+      <form id="userForm" class="field-grid" novalidate>
+        <input type="hidden" id="editUserId" value="" />
+        <div class="field">
+          <label for="usrUsernameInput">Username</label>
+          <input id="usrUsernameInput" type="text" required />
+        </div>
+        <div class="field" id="usrEmailWrap">
+          <label for="usrEmailInput">Email</label>
+          <input id="usrEmailInput" type="email" required />
+        </div>
+        <div class="field">
+          <label for="usrMobileInput">Mobile Number</label>
+          <input id="usrMobileInput" type="text" required />
+        </div>
+        <div class="field-row-2">
+          <div class="field">
+            <label for="usrRoleSelect">Role</label>
+            <select id="usrRoleSelect">
+              <option value="surveyor">Surveyor</option>
+              <option value="supervisor">Supervisor</option>
+              <option value="superadmin">Admin</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="usrActiveSelect">Active</label>
+            <select id="usrActiveSelect">
+              <option value="true">Active</option>
+              <option value="false">Inactive</option>
+            </select>
+          </div>
+        </div>
+        <div class="field" id="usrPasswordWrap">
+          <label for="usrPasswordInput">Password</label>
+          <input id="usrPasswordInput" type="password" />
+        </div>
+        <button type="submit" id="saveUsrBtn" class="btn-primary">Create User</button>
+      </form>
+    </section>
+  </div>
+
+  <!-- Tab 3: Audit Events (Supervisor / SuperAdmin) -->
+  <div id="auditTab" class="tab-pane hidden">
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h2 style="margin:0;font-size:17px;">Append-Only Audit Trail (`/api/v1/audit/events/`)</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input id="auditActionInput" type="text" placeholder="Filter action (e.g. TREE_OBSERVATION_CREATED)"
+            style="width:260px;padding:7px 10px;font-size:13px;" />
+          <button type="button" id="refreshAuditBtn" class="back-btn">&#8635; Load Events</button>
+        </div>
+      </div>
+      <div id="auditRestrictedNote" class="hidden" style="color:#b91c1c;font-size:13px;">
+        Only Supervisors or Admins can inspect audit events.
+      </div>
+      <div style="max-height:560px;overflow-y:auto;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Action</th>
+              <th>Entity</th>
+              <th>Actor</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody id="auditTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+{% include "myapp/_workspace_end.html" %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  (function () {
+    const loginUrl = "{% url 'ui-login' %}";
+    if (!getAccessToken()) {
+      window.location.replace(loginUrl);
+      return;
+    }
+
+    const cachedUser = JSON.parse(localStorage.getItem(AUTH_STORAGE_KEYS.user) || "{}");
+    const role = (cachedUser.role || "surveyor").toLowerCase();
+    const isSupervisorOrAdmin = role === "supervisor" || role === "superadmin";
+    const isSuperAdmin = role === "superadmin";
+
+    if (!isSuperAdmin) {
+      document.getElementById("userForm").classList.add("hidden");
+      document.getElementById("superadminUserNote").classList.remove("hidden");
+    }
+
+    const alertBox = document.getElementById("portalAlert");
+    let allSpecies = [];
+
+    async function refreshAccessToken() {
+      const refresh = getRefreshToken();
+      if (!refresh) return false;
+      const res = await fetch("/api/auth/token/refresh/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data.access) localStorage.setItem(AUTH_STORAGE_KEYS.access, data.access);
+      if (data.refresh) localStorage.setItem(AUTH_STORAGE_KEYS.refresh, data.refresh);
+      return true;
+    }
+
+    async function authFetch(url, options = {}) {
+      const headers = {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+        Authorization: `Bearer ${getAccessToken()}`,
+      };
+      let res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        const ok = await refreshAccessToken();
+        if (!ok) {
+          clearAuthSession();
+          window.location.replace(loginUrl);
+          return null;
+        }
+        headers.Authorization = `Bearer ${getAccessToken()}`;
+        res = await fetch(url, { ...options, headers });
+      }
+      return res;
+    }
+
+    // Tabs
+    document.querySelectorAll(".portal-tabs .tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".portal-tabs .tab-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        document.querySelectorAll(".tab-pane").forEach((p) => p.classList.add("hidden"));
+        document.getElementById(btn.dataset.tab).classList.remove("hidden");
+        if (btn.dataset.tab === "usersTab") loadUsers();
+        if (btn.dataset.tab === "auditTab") loadAudit();
+      });
+    });
+
+    // Species CRUD
+    function renderSpecies() {
+      const q = document.getElementById("speciesFilterInput").value.trim().toLowerCase();
+      const filtered = q
+        ? allSpecies.filter(
+          (s) =>
+            s.hindi_name_hinglish.toLowerCase().includes(q) ||
+            s.english_name.toLowerCase().includes(q) ||
+            s.scientific_name.toLowerCase().includes(q)
+        )
+        : allSpecies;
+      document.getElementById("speciesCountBadge").textContent = filtered.length;
+      const tbody = document.getElementById("speciesTableBody");
+      tbody.innerHTML = "";
+      filtered.forEach((s) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${s.display_name}</strong><div style="font-size:11.5px;color:#64748b;">${s.english_name}</div></td>
+          <td>${s.category}</td>
+          <td>${s.is_custom ? "Custom" : "Catalog"}</td>
+          <td style="white-space:nowrap;">
+            ${isSupervisorOrAdmin || s.is_custom ? '<button type="button" class="btn-sm sp-edit">Edit</button>' : ""}
+            ${isSuperAdmin ? '<button type="button" class="btn-sm danger sp-del">Del</button>' : ""}
+          </td>
+        `;
+        const eb = tr.querySelector(".sp-edit");
+        if (eb) {
+          eb.addEventListener("click", () => {
+            document.getElementById("editSpId").value = s.id;
+            document.getElementById("spFormTitle").textContent = `Edit: ${s.hindi_name_hinglish}`;
+            document.getElementById("cancelSpEditBtn").classList.remove("hidden");
+            document.getElementById("spHindiInput").value = s.hindi_name_hinglish;
+            document.getElementById("spEnglishInput").value = s.english_name;
+            document.getElementById("spSciInput").value = s.scientific_name;
+            document.getElementById("spCategoryInput").value = s.category || "Native";
+            document.getElementById("spGrowthInput").value = s.growth_form || "Tree";
+          });
+        }
+        const db = tr.querySelector(".sp-del");
+        if (db) {
+          db.addEventListener("click", async () => {
+            if (!confirm(`Delete species "${s.display_name}"?`)) return;
+            const r = await authFetch(`/api/v1/trees/species/${s.id}/`, { method: "DELETE" });
+            if (r && r.ok) {
+              showAlert(alertBox, "success", `Deleted ${s.display_name}.`);
+              loadSpecies();
+            }
+          });
+        }
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function loadSpecies() {
+      const res = await authFetch("/api/v1/trees/species/");
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      allSpecies = (json.data && json.data.species) || [];
+      renderSpecies();
+    }
+
+    function resetSpeciesForm() {
+      document.getElementById("editSpId").value = "";
+      document.getElementById("spFormTitle").textContent = "Add Tree Species";
+      document.getElementById("cancelSpEditBtn").classList.add("hidden");
+      document.getElementById("speciesForm").reset();
+      document.getElementById("spCategoryInput").value = "Native";
+      document.getElementById("spGrowthInput").value = "Tree";
+    }
+
+    document.getElementById("cancelSpEditBtn").addEventListener("click", resetSpeciesForm);
+    document.getElementById("speciesFilterInput").addEventListener("input", renderSpecies);
+
+    document.getElementById("speciesForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert(alertBox);
+      const editId = document.getElementById("editSpId").value;
+      const payload = {
+        hindi_name_hinglish: document.getElementById("spHindiInput").value.trim(),
+        english_name: document.getElementById("spEnglishInput").value.trim(),
+        scientific_name: document.getElementById("spSciInput").value.trim(),
+        category: document.getElementById("spCategoryInput").value.trim(),
+        growth_form: document.getElementById("spGrowthInput").value.trim(),
+      };
+      const url = editId ? `/api/v1/trees/species/${editId}/` : "/api/v1/trees/species/";
+      const method = editId ? "PATCH" : "POST";
+      const res = await authFetch(url, { method, body: JSON.stringify(payload) });
+      if (!res) return;
+      const json = await res.json();
+      if (!res.ok) {
+        showAlert(alertBox, "error", (json.error && json.error.message) || "Failed to save species.");
+        return;
+      }
+      resetSpeciesForm();
+      showAlert(alertBox, "success", `Saved species "${json.data.display_name}".`);
+      loadSpecies();
+    });
+
+    // Users CRUD
+    async function loadUsers() {
+      if (!isSupervisorOrAdmin) {
+        document.getElementById("usersRestrictedNote").classList.remove("hidden");
+        return;
+      }
+      const params = new URLSearchParams();
+      const s = document.getElementById("userSearchInput").value.trim();
+      const r = document.getElementById("userRoleFilter").value;
+      if (s) params.set("search", s);
+      if (r) params.set("role", r);
+      const res = await authFetch(`/api/v1/admin/users/?${params.toString()}`);
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const tbody = document.getElementById("usersTableBody");
+      tbody.innerHTML = "";
+      ((json.data && json.data.results) || []).forEach((u) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${u.username}</strong><div style="font-size:11.5px;color:#64748b;">${u.email}</div></td>
+          <td>${u.mobile_number}</td>
+          <td>${u.role}</td>
+          <td>${u.is_active ? "Active" : "Inactive"}</td>
+          <td style="white-space:nowrap;">
+            ${isSuperAdmin ? '<button type="button" class="btn-sm usr-edit">Edit</button><button type="button" class="btn-sm danger usr-del">Del</button>' : ""}
+          </td>
+        `;
+        const eb = tr.querySelector(".usr-edit");
+        if (eb) {
+          eb.addEventListener("click", () => {
+            document.getElementById("editUserId").value = u.id;
+            document.getElementById("usrFormTitle").textContent = `Edit User: ${u.username}`;
+            document.getElementById("saveUsrBtn").textContent = "Update User";
+            document.getElementById("cancelUsrEditBtn").classList.remove("hidden");
+            document.getElementById("usrEmailWrap").classList.add("hidden");
+            document.getElementById("usrPasswordWrap").classList.add("hidden");
+            document.getElementById("usrUsernameInput").value = u.username;
+            document.getElementById("usrMobileInput").value = u.mobile_number;
+            document.getElementById("usrRoleSelect").value = u.role;
+            document.getElementById("usrActiveSelect").value = u.is_active ? "true" : "false";
+          });
+        }
+        const db = tr.querySelector(".usr-del");
+        if (db) {
+          db.addEventListener("click", async () => {
+            if (!confirm(`Deactivate / delete user "${u.email}"?`)) return;
+            const dr = await authFetch(`/api/v1/admin/users/${u.id}/`, { method: "DELETE" });
+            if (dr && dr.ok) {
+              showAlert(alertBox, "success", `Updated status for ${u.email}.`);
+              loadUsers();
+            }
+          });
+        }
+        tbody.appendChild(tr);
+      });
+    }
+
+    function resetUserForm() {
+      document.getElementById("editUserId").value = "";
+      document.getElementById("usrFormTitle").textContent = "Create User (Admin)";
+      document.getElementById("saveUsrBtn").textContent = "Create User";
+      document.getElementById("cancelUsrEditBtn").classList.add("hidden");
+      document.getElementById("usrEmailWrap").classList.remove("hidden");
+      document.getElementById("usrPasswordWrap").classList.remove("hidden");
+      document.getElementById("userForm").reset();
+    }
+
+    document.getElementById("cancelUsrEditBtn").addEventListener("click", resetUserForm);
+    document.getElementById("userSearchInput").addEventListener("input", loadUsers);
+    document.getElementById("userRoleFilter").addEventListener("change", loadUsers);
+
+    document.getElementById("userForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert(alertBox);
+      const editId = document.getElementById("editUserId").value;
+      const payload = {
+        username: document.getElementById("usrUsernameInput").value.trim(),
+        mobile_number: document.getElementById("usrMobileInput").value.trim(),
+        role: document.getElementById("usrRoleSelect").value,
+        is_active: document.getElementById("usrActiveSelect").value === "true",
+      };
+      if (!editId) {
+        payload.email = document.getElementById("usrEmailInput").value.trim();
+        payload.password = document.getElementById("usrPasswordInput").value;
+      }
+      const url = editId ? `/api/v1/admin/users/${editId}/` : "/api/v1/admin/users/";
+      const method = editId ? "PATCH" : "POST";
+      const res = await authFetch(url, { method, body: JSON.stringify(payload) });
+      if (!res) return;
+      const json = await res.json();
+      if (!res.ok) {
+        const msg = (json.error && json.error.message) || "Failed to save user.";
+        const fieldMsg = json.error && json.error.field_errors ? " — " + formatApiError(json.error.field_errors) : "";
+        showAlert(alertBox, "error", msg + fieldMsg);
+        return;
+      }
+      resetUserForm();
+      showAlert(alertBox, "success", `Saved user "${json.data.email}".`);
+      loadUsers();
+    });
+
+    // Audit Log
+    async function loadAudit() {
+      if (!isSupervisorOrAdmin) {
+        document.getElementById("auditRestrictedNote").classList.remove("hidden");
+        return;
+      }
+      const act = document.getElementById("auditActionInput").value.trim();
+      const qs = act ? `?action=${encodeURIComponent(act)}` : "";
+      const res = await authFetch(`/api/v1/audit/events/${qs}`);
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const tbody = document.getElementById("auditTableBody");
+      tbody.innerHTML = "";
+      ((json.data && json.data.results) || []).forEach((ev) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td style="white-space:nowrap;">${(ev.created_at || "").slice(0, 19).replace("T", " ")}</td>
+          <td><strong>${ev.action}</strong></td>
+          <td>${ev.entity_type}<div style="font-size:11px;color:#64748b;">${ev.entity_id}</div></td>
+          <td>${ev.actor_email || "-"}</td>
+          <td><code style="font-size:11px;">${JSON.stringify(ev.after_data || ev.before_data || {})}</code></td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    document.getElementById("refreshAuditBtn").addEventListener("click", loadAudit);
+
+    loadSpecies();
+  })();
+</script>
+{% endblock %}

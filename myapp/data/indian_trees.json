@@ -1,0 +1,927 @@
+{
+  "title": "Indian Trees - Hinglish Names and Scientific Names",
+  "language": "Hinglish",
+  "description": "A reference list of commonly known trees and tree-like plants found in India. Local names and taxonomy can vary by region; some entries may be synonyms or duplicate species under different common names. Added tree_category, growth_form, and additional_categories. Some entries are tree-like plants, shrubs, climbers, palms, or herbs rather than true trees; these are identified in growth_form.",
+  "fields": [
+    "id",
+    "hindi_name_hinglish",
+    "english_name",
+    "scientific_name",
+    "category",
+    "tree_category",
+    "growth_form",
+    "additional_categories"
+  ],
+  "trees": [
+    {
+      "id": 1,
+      "hindi_name_hinglish": "Neem",
+      "english_name": "Neem",
+      "scientific_name": "Azadirachta indica",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Medicinal", "Shade"]
+    },
+    {
+      "id": 2,
+      "hindi_name_hinglish": "Peepal",
+      "english_name": "Sacred Fig",
+      "scientific_name": "Ficus religiosa",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Religious/cultural", "Shade"]
+    },
+    {
+      "id": 3,
+      "hindi_name_hinglish": "Bargad",
+      "english_name": "Banyan",
+      "scientific_name": "Ficus benghalensis",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Religious/cultural", "Shade"]
+    },
+    {
+      "id": 4,
+      "hindi_name_hinglish": "Aam",
+      "english_name": "Mango",
+      "scientific_name": "Mangifera indica",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Fruit", "Shade"]
+    },
+    {
+      "id": 5,
+      "hindi_name_hinglish": "Jamun",
+      "english_name": "Java Plum",
+      "scientific_name": "Syzygium cumini",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Fruit", "Shade"]
+    },
+    {
+      "id": 6,
+      "hindi_name_hinglish": "Amrood",
+      "english_name": "Guava",
+      "scientific_name": "Psidium guajava",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 7,
+      "hindi_name_hinglish": "Imli",
+      "english_name": "Tamarind",
+      "scientific_name": "Tamarindus indica",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Fruit", "Shade"]
+    },
+    {
+      "id": 8,
+      "hindi_name_hinglish": "Amla",
+      "english_name": "Indian Gooseberry",
+      "scientific_name": "Phyllanthus emblica",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Fruit", "Medicinal"]
+    },
+    {
+      "id": 9,
+      "hindi_name_hinglish": "Bel",
+      "english_name": "Bael",
+      "scientific_name": "Aegle marmelos",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 10,
+      "hindi_name_hinglish": "Arjun",
+      "english_name": "Arjun Tree",
+      "scientific_name": "Terminalia arjuna",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Medicinal", "Shade"]
+    },
+    {
+      "id": 11,
+      "hindi_name_hinglish": "Sheesham",
+      "english_name": "Indian Rosewood",
+      "scientific_name": "Dalbergia sissoo",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Timber"]
+    },
+    {
+      "id": 12,
+      "hindi_name_hinglish": "Sagwan",
+      "english_name": "Teak",
+      "scientific_name": "Tectona grandis",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Timber"]
+    },
+    {
+      "id": 13,
+      "hindi_name_hinglish": "Saal",
+      "english_name": "Sal Tree",
+      "scientific_name": "Shorea robusta",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Timber"]
+    },
+    {
+      "id": 14,
+      "hindi_name_hinglish": "Palash",
+      "english_name": "Flame of the Forest",
+      "scientific_name": "Butea monosperma",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Flowering", "Medicinal"]
+    },
+    {
+      "id": 15,
+      "hindi_name_hinglish": "Amaltas",
+      "english_name": "Golden Shower",
+      "scientific_name": "Cassia fistula",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Flowering", "Ornamental"]
+    },
+    {
+      "id": 16,
+      "hindi_name_hinglish": "Gulmohar",
+      "english_name": "Flame Tree",
+      "scientific_name": "Delonix regia",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Flowering", "Ornamental", "Shade"]
+    },
+    {
+      "id": 17,
+      "hindi_name_hinglish": "Kachnar",
+      "english_name": "Orchid Tree",
+      "scientific_name": "Bauhinia variegata",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Flowering", "Ornamental", "Edible flowers"]
+    },
+    {
+      "id": 18,
+      "hindi_name_hinglish": "Ashok",
+      "english_name": "Ashoka Tree",
+      "scientific_name": "Saraca asoca",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 19,
+      "hindi_name_hinglish": "Kadamb",
+      "english_name": "Kadamba",
+      "scientific_name": "Neolamarckia cadamba",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 20,
+      "hindi_name_hinglish": "Mahua",
+      "english_name": "Mahua Tree",
+      "scientific_name": "Madhuca longifolia",
+      "category": "Common",
+      "tree_category": "General-purpose tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Edible flowers/seeds", "Livelihood"]
+    },
+    {
+      "id": 21,
+      "hindi_name_hinglish": "Anaar",
+      "english_name": "Pomegranate",
+      "scientific_name": "Punica granatum",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 22,
+      "hindi_name_hinglish": "Kela",
+      "english_name": "Banana",
+      "scientific_name": "Musa × paradisiaca",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Giant herb (not a true tree)",
+      "additional_categories": []
+    },
+    {
+      "id": 23,
+      "hindi_name_hinglish": "Kathal",
+      "english_name": "Jackfruit",
+      "scientific_name": "Artocarpus heterophyllus",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 24,
+      "hindi_name_hinglish": "Litchi",
+      "english_name": "Lychee",
+      "scientific_name": "Litchi chinensis",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 25,
+      "hindi_name_hinglish": "Chikoo",
+      "english_name": "Sapodilla",
+      "scientific_name": "Manilkara zapota",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 26,
+      "hindi_name_hinglish": "Nariyal",
+      "english_name": "Coconut",
+      "scientific_name": "Cocos nucifera",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Palm",
+      "additional_categories": []
+    },
+    {
+      "id": 27,
+      "hindi_name_hinglish": "Khajoor",
+      "english_name": "Date Palm",
+      "scientific_name": "Phoenix dactylifera",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Palm",
+      "additional_categories": []
+    },
+    {
+      "id": 28,
+      "hindi_name_hinglish": "Santra",
+      "english_name": "Orange",
+      "scientific_name": "Citrus sinensis",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 29,
+      "hindi_name_hinglish": "Nimbu",
+      "english_name": "Lemon",
+      "scientific_name": "Citrus limon",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 30,
+      "hindi_name_hinglish": "Mausambi",
+      "english_name": "Sweet Lime",
+      "scientific_name": "Citrus limetta",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 31,
+      "hindi_name_hinglish": "Sharifa",
+      "english_name": "Custard Apple",
+      "scientific_name": "Annona squamosa",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Small tree or shrub",
+      "additional_categories": []
+    },
+    {
+      "id": 32,
+      "hindi_name_hinglish": "Papita",
+      "english_name": "Papaya",
+      "scientific_name": "Carica papaya",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Tree-like herb (not a true woody tree)",
+      "additional_categories": []
+    },
+    {
+      "id": 33,
+      "hindi_name_hinglish": "Ber",
+      "english_name": "Indian Jujube",
+      "scientific_name": "Ziziphus mauritiana",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 34,
+      "hindi_name_hinglish": "Phalsa",
+      "english_name": "Phalsa",
+      "scientific_name": "Grewia asiatica",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Shrub or small tree",
+      "additional_categories": []
+    },
+    {
+      "id": 35,
+      "hindi_name_hinglish": "Jungle Jalebi",
+      "english_name": "Manila Tamarind",
+      "scientific_name": "Pithecellobium dulce",
+      "category": "Fruit",
+      "tree_category": "Fruit-bearing plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 36,
+      "hindi_name_hinglish": "Harad",
+      "english_name": "Chebulic Myrobalan",
+      "scientific_name": "Terminalia chebula",
+      "category": "Medicinal",
+      "tree_category": "Medicinal / traditional-use plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 37,
+      "hindi_name_hinglish": "Baheda",
+      "english_name": "Belleric Myrobalan",
+      "scientific_name": "Terminalia bellirica",
+      "category": "Medicinal",
+      "tree_category": "Medicinal / traditional-use plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 38,
+      "hindi_name_hinglish": "Giloy",
+      "english_name": "Giloy",
+      "scientific_name": "Tinospora cordifolia",
+      "category": "Medicinal",
+      "tree_category": "Medicinal / traditional-use plant",
+      "growth_form": "Climbing vine (not a tree)",
+      "additional_categories": []
+    },
+    {
+      "id": 39,
+      "hindi_name_hinglish": "Sahjan",
+      "english_name": "Drumstick Tree",
+      "scientific_name": "Moringa oleifera",
+      "category": "Medicinal",
+      "tree_category": "Medicinal / traditional-use plant",
+      "growth_form": "Tree",
+      "additional_categories": ["Edible leaves/pods", "Medicinal"]
+    },
+    {
+      "id": 40,
+      "hindi_name_hinglish": "Ashwagandha",
+      "english_name": "Indian Ginseng",
+      "scientific_name": "Withania somnifera",
+      "category": "Medicinal",
+      "tree_category": "Medicinal / traditional-use plant",
+      "growth_form": "Herb/subshrub (not a tree)",
+      "additional_categories": []
+    },
+    {
+      "id": 41,
+      "hindi_name_hinglish": "Bakain",
+      "english_name": "Chinaberry",
+      "scientific_name": "Melia azedarach",
+      "category": "Medicinal",
+      "tree_category": "Medicinal / traditional-use plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 42,
+      "hindi_name_hinglish": "Nagkesar",
+      "english_name": "Ceylon Ironwood",
+      "scientific_name": "Mesua ferrea",
+      "category": "Medicinal",
+      "tree_category": "Medicinal / traditional-use plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 43,
+      "hindi_name_hinglish": "Parijat",
+      "english_name": "Night-flowering Jasmine",
+      "scientific_name": "Nyctanthes arbor-tristis",
+      "category": "Medicinal",
+      "tree_category": "Medicinal / traditional-use plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 44,
+      "hindi_name_hinglish": "Rudraksha",
+      "english_name": "Rudraksha Tree",
+      "scientific_name": "Elaeocarpus ganitrus",
+      "category": "Medicinal",
+      "tree_category": "Medicinal / traditional-use plant",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 45,
+      "hindi_name_hinglish": "Reetha",
+      "english_name": "Soapnut Tree",
+      "scientific_name": "Sapindus mukorossi",
+      "category": "Medicinal",
+      "tree_category": "Medicinal / traditional-use plant",
+      "growth_form": "Tree",
+      "additional_categories": ["Medicinal", "Natural cleanser"]
+    },
+    {
+      "id": 46,
+      "hindi_name_hinglish": "Saptaparni",
+      "english_name": "Devil Tree",
+      "scientific_name": "Alstonia scholaris",
+      "category": "Ornamental",
+      "tree_category": "Ornamental / flowering tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 47,
+      "hindi_name_hinglish": "Maulsari",
+      "english_name": "Spanish Cherry",
+      "scientific_name": "Mimusops elengi",
+      "category": "Ornamental",
+      "tree_category": "Ornamental / flowering tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 48,
+      "hindi_name_hinglish": "Champa",
+      "english_name": "Frangipani",
+      "scientific_name": "Plumeria rubra",
+      "category": "Ornamental",
+      "tree_category": "Ornamental / flowering tree",
+      "growth_form": "Small tree or shrub",
+      "additional_categories": []
+    },
+    {
+      "id": 49,
+      "hindi_name_hinglish": "Bakul",
+      "english_name": "Bullet Wood",
+      "scientific_name": "Mimusops elengi",
+      "category": "Ornamental",
+      "tree_category": "Ornamental / flowering tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 50,
+      "hindi_name_hinglish": "Bottle Brush",
+      "english_name": "Bottlebrush",
+      "scientific_name": "Callistemon citrinus",
+      "category": "Ornamental",
+      "tree_category": "Ornamental / flowering tree",
+      "growth_form": "Small tree or shrub",
+      "additional_categories": []
+    },
+    {
+      "id": 51,
+      "hindi_name_hinglish": "Jacaranda",
+      "english_name": "Blue Jacaranda",
+      "scientific_name": "Jacaranda mimosifolia",
+      "category": "Ornamental",
+      "tree_category": "Ornamental / flowering tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 52,
+      "hindi_name_hinglish": "Pink Trumpet",
+      "english_name": "Pink Trumpet Tree",
+      "scientific_name": "Handroanthus impetiginosus",
+      "category": "Ornamental",
+      "tree_category": "Ornamental / flowering tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 53,
+      "hindi_name_hinglish": "Kachnar",
+      "english_name": "Purple Orchid Tree",
+      "scientific_name": "Bauhinia purpurea",
+      "category": "Ornamental",
+      "tree_category": "Ornamental / flowering tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Flowering", "Ornamental", "Edible flowers"]
+    },
+    {
+      "id": 54,
+      "hindi_name_hinglish": "Devdar",
+      "english_name": "Deodar Cedar",
+      "scientific_name": "Cedrus deodara",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Conifer", "Timber"]
+    },
+    {
+      "id": 55,
+      "hindi_name_hinglish": "Chir",
+      "english_name": "Chir Pine",
+      "scientific_name": "Pinus roxburghii",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Conifer", "Timber"]
+    },
+    {
+      "id": 56,
+      "hindi_name_hinglish": "Kail",
+      "english_name": "Blue Pine",
+      "scientific_name": "Pinus wallichiana",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Conifer", "Timber"]
+    },
+    {
+      "id": 57,
+      "hindi_name_hinglish": "Bhojpatra",
+      "english_name": "Himalayan Birch",
+      "scientific_name": "Betula utilis",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Himalayan", "Cultural use"]
+    },
+    {
+      "id": 58,
+      "hindi_name_hinglish": "Buransh",
+      "english_name": "Rhododendron",
+      "scientific_name": "Rhododendron arboreum",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Flowering", "Himalayan"]
+    },
+    {
+      "id": 59,
+      "hindi_name_hinglish": "Banj Oak",
+      "english_name": "Banj Oak",
+      "scientific_name": "Quercus leucotrichophora",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Oak", "Himalayan"]
+    },
+    {
+      "id": 60,
+      "hindi_name_hinglish": "Tilonj",
+      "english_name": "Oak Tree",
+      "scientific_name": "Quercus floribunda",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Oak", "Himalayan"]
+    },
+    {
+      "id": 61,
+      "hindi_name_hinglish": "Kharsu",
+      "english_name": "Kharsu Oak",
+      "scientific_name": "Quercus semecarpifolia",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Oak", "Himalayan"]
+    },
+    {
+      "id": 62,
+      "hindi_name_hinglish": "Surai",
+      "english_name": "Himalayan Cypress",
+      "scientific_name": "Cupressus torulosa",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Conifer", "Ornamental"]
+    },
+    {
+      "id": 63,
+      "hindi_name_hinglish": "Spruce",
+      "english_name": "Himalayan Spruce",
+      "scientific_name": "Picea smithiana",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Conifer", "Timber"]
+    },
+    {
+      "id": 64,
+      "hindi_name_hinglish": "Fir",
+      "english_name": "Himalayan Fir",
+      "scientific_name": "Abies pindrow",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Conifer", "Timber"]
+    },
+    {
+      "id": 65,
+      "hindi_name_hinglish": "Akhrot",
+      "english_name": "Walnut",
+      "scientific_name": "Juglans regia",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Nut-bearing", "Timber"]
+    },
+    {
+      "id": 66,
+      "hindi_name_hinglish": "Pahadi Chestnut",
+      "english_name": "Horse Chestnut",
+      "scientific_name": "Aesculus indica",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 67,
+      "hindi_name_hinglish": "Maple",
+      "english_name": "Himalayan Maple",
+      "scientific_name": "Acer caesium",
+      "category": "Himalayan",
+      "tree_category": "Himalayan / mountain tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 68,
+      "hindi_name_hinglish": "Khair",
+      "english_name": "Cutch Tree",
+      "scientific_name": "Senegalia catechu",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Timber", "Dye/tannin"]
+    },
+    {
+      "id": 69,
+      "hindi_name_hinglish": "Babool",
+      "english_name": "Gum Arabic Tree",
+      "scientific_name": "Vachellia nilotica",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Fuelwood", "Fodder"]
+    },
+    {
+      "id": 70,
+      "hindi_name_hinglish": "Karanj",
+      "english_name": "Indian Beech",
+      "scientific_name": "Pongamia pinnata",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Oilseed", "Shade"]
+    },
+    {
+      "id": 71,
+      "hindi_name_hinglish": "Siris",
+      "english_name": "Siris Tree",
+      "scientific_name": "Albizia lebbeck",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Timber", "Shade"]
+    },
+    {
+      "id": 72,
+      "hindi_name_hinglish": "Safed Siris",
+      "english_name": "White Siris",
+      "scientific_name": "Albizia procera",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 73,
+      "hindi_name_hinglish": "Anjan",
+      "english_name": "Anjan Tree",
+      "scientific_name": "Hardwickia binata",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Timber", "Fodder"]
+    },
+    {
+      "id": 74,
+      "hindi_name_hinglish": "Vijayashal",
+      "english_name": "Indian Kino",
+      "scientific_name": "Pterocarpus marsupium",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Timber", "Medicinal"]
+    },
+    {
+      "id": 75,
+      "hindi_name_hinglish": "Gamhar",
+      "english_name": "Gamhar",
+      "scientific_name": "Gmelina arborea",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Timber"]
+    },
+    {
+      "id": 76,
+      "hindi_name_hinglish": "Tendu",
+      "english_name": "Tendu",
+      "scientific_name": "Diospyros melanoxylon",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Non-timber forest product"]
+    },
+    {
+      "id": 77,
+      "hindi_name_hinglish": "Mahogany",
+      "english_name": "Mahogany",
+      "scientific_name": "Swietenia mahagoni",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Timber"]
+    },
+    {
+      "id": 78,
+      "hindi_name_hinglish": "Safeda",
+      "english_name": "Eucalyptus",
+      "scientific_name": "Eucalyptus tereticornis",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Pulpwood", "Timber"]
+    },
+    {
+      "id": 79,
+      "hindi_name_hinglish": "Kaju",
+      "english_name": "Cashew",
+      "scientific_name": "Anacardium occidentale",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Nut-bearing", "Fruit"]
+    },
+    {
+      "id": 80,
+      "hindi_name_hinglish": "Rubber",
+      "english_name": "Rubber Tree",
+      "scientific_name": "Hevea brasiliensis",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Latex-producing"]
+    },
+    {
+      "id": 81,
+      "hindi_name_hinglish": "Chandan",
+      "english_name": "Sandalwood",
+      "scientific_name": "Santalum album",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Aromatic", "Medicinal"]
+    },
+    {
+      "id": 82,
+      "hindi_name_hinglish": "Agarwood",
+      "english_name": "Agarwood",
+      "scientific_name": "Aquilaria malaccensis",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Aromatic", "Timber"]
+    },
+    {
+      "id": 83,
+      "hindi_name_hinglish": "Supari",
+      "english_name": "Areca Nut Palm",
+      "scientific_name": "Areca catechu",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Palm",
+      "additional_categories": ["Palm", "Nut-bearing"]
+    },
+    {
+      "id": 84,
+      "hindi_name_hinglish": "Taal",
+      "english_name": "Palmyra Palm",
+      "scientific_name": "Borassus flabellifer",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Palm",
+      "additional_categories": ["Palm", "Edible sap/fruit"]
+    },
+    {
+      "id": 85,
+      "hindi_name_hinglish": "Kusum",
+      "english_name": "Kusum Tree",
+      "scientific_name": "Schleichera oleosa",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Oilseed", "Lac host"]
+    },
+    {
+      "id": 86,
+      "hindi_name_hinglish": "Dhawda",
+      "english_name": "Axlewood",
+      "scientific_name": "Anogeissus latifolia",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Timber", "Fodder"]
+    },
+    {
+      "id": 87,
+      "hindi_name_hinglish": "Haldu",
+      "english_name": "Haldu Tree",
+      "scientific_name": "Haldina cordifolia",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": ["Timber"]
+    },
+    {
+      "id": 88,
+      "hindi_name_hinglish": "Lasoda",
+      "english_name": "Glue Berry",
+      "scientific_name": "Cordia dichotoma",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 89,
+      "hindi_name_hinglish": "Pilkhan",
+      "english_name": "Pilkhan Tree",
+      "scientific_name": "Ficus virens",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 90,
+      "hindi_name_hinglish": "Gular",
+      "english_name": "Cluster Fig",
+      "scientific_name": "Ficus racemosa",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    },
+    {
+      "id": 91,
+      "hindi_name_hinglish": "Pakad",
+      "english_name": "White Fig",
+      "scientific_name": "Ficus virens",
+      "category": "Other",
+      "tree_category": "Other useful tree",
+      "growth_form": "Tree",
+      "additional_categories": []
+    }
+  ]
+}

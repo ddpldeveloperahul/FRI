@@ -1,0 +1,919 @@
+{% extends "myapp/base.html" %}
+{% block title %}GeoTIFF Upload &amp; Tile Cutter | FRI Tree Census{% endblock %}
+
+{% block extra_styles %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+<style>
+  .page-shell {
+    align-items: flex-start;
+    padding: 12px 14px 36px;
+  }
+
+  .tile-shell {
+    width: 100%;
+    max-width: 100%;
+    display: grid;
+    gap: 16px;
+  }
+
+  .tile-map-wrap {
+    position: relative;
+    height: 68vh;
+    min-height: 440px;
+    border-radius: 14px;
+    border: 1px solid #cbd5e1;
+    background: #e8efe7;
+    overflow: hidden;
+  }
+
+  .tile-map-wrap.is-fullscreen,
+  .tile-map-wrap:fullscreen {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    min-height: 100vh;
+    border-radius: 0;
+    border: none;
+    z-index: 9999;
+  }
+
+  .map-fs-btn {
+    position: absolute;
+    top: 12px;
+    left: 54px;
+    z-index: 500;
+    background: rgba(255, 255, 255, 0.95);
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+  }
+
+  .top-nav {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+  }
+
+  .back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 13px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-muted);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 22px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+    display: grid;
+    gap: 14px;
+  }
+
+  .bbox-banner {
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 13.5px;
+    color: #14532d;
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  #tilePreviewMap.drawing-mode {
+    cursor: crosshair !important;
+  }
+
+  .map-draw-controls {
+    position: absolute;
+    top: 12px;
+    left: 54px;
+    z-index: 650;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .map-draw-btn {
+    border: 1px solid #15803d;
+    background: rgba(255, 255, 255, 0.96);
+    color: #14532d;
+    border-radius: 9px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+  }
+
+  .map-draw-btn.active {
+    background: #15803d;
+    color: #ffffff;
+  }
+
+  .map-draw-btn.reset {
+    border-color: #cbd5e1;
+    color: #334155;
+  }
+
+  .layer-checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 13.5px;
+  }
+
+  .layer-checks label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    cursor: pointer;
+  }
+
+  .pkg-list {
+    display: grid;
+    gap: 12px;
+  }
+
+  .pkg-card {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 18px;
+    display: grid;
+    gap: 10px;
+    background: var(--surface-muted);
+  }
+
+  .pkg-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .zoom-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    background: #ffffff;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .zoom-table th,
+  .zoom-table td {
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+
+</style>
+{% endblock %}
+
+{% block content %}
+{% include "myapp/_workspace_start.html" with active_nav="tiles" %}
+<div class="tile-shell">
+  <nav class="top-nav">
+    <div style="display:flex;align-items:center;gap:12px;">
+      <h1 style="margin:0;font-size:20px;">Direct GeoTIFF Upload &amp; Offline Tile Cutter</h1>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;">
+      <a href="{% url 'ui-new-survey' %}" data-surveyor-only="true" class="back-btn">+ New Survey</a>
+      <a href="{% url 'ui-my-surveys' %}" class="back-btn">My Surveys</a>
+    </div>
+  </nav>
+
+  <div id="tileAlert" class="alert" role="alert"></div>
+
+  <!-- Direct client TIFF upload -->
+  <section class="card" id="tiffUploadCard">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <div>
+        <h2 style="margin:0 0 4px;font-size:18px;">Upload GeoTIFF / TIFF File</h2>
+        <p style="margin:0;font-size:13.5px;color:var(--text-muted);">
+          Admin ya Supervisor client ki <code>.tif</code> / <code>.tiff</code> file seedhe upload kar sakte hain. Georeferenced bounds map par dikhengi; un bounds se offline tiles banayein ya map par apna area draw karein.
+        </p>
+      </div>
+      <button type="button" id="hideRasterOverlayBtn" class="back-btn hidden">Hide TIFF Layer</button>
+    </div>
+
+    <form id="tiffUploadForm" style="display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end;">
+      <div class="field">
+        <label for="tiffFileInput">Select GeoTIFF / TIFF File (.tif, .tiff)</label>
+        <input id="tiffFileInput" type="file" accept=".tif,.tiff" required style="padding:8px;background:#fff;border:1px solid var(--border);border-radius:10px;" />
+      </div>
+      <div class="field">
+        <label for="tiffTitleInput">Tile Title (Optional)</label>
+        <input id="tiffTitleInput" type="text" placeholder="e.g., Dehradun Drone Tile 01" />
+      </div>
+      <button type="submit" id="uploadTiffBtn" class="btn-primary" style="width:auto;margin:0;padding:10px 18px;">
+        Upload &amp; Show on Map
+      </button>
+    </form>
+
+    <div id="uploadedRastersList" style="display:grid;gap:8px;"></div>
+  </section>
+
+  <!-- Select a tile coverage from the TIFF bounds or draw one directly -->
+  <section class="card">
+    <div>
+      <h2 style="margin:0 0 4px;font-size:18px;">Select Tile Coverage</h2>
+      <p style="margin:0;font-size:13.5px;color:var(--text-muted);">
+        Uploaded TIFF bounds are selected automatically. You can draw a box or polygon to choose a different coverage.
+      </p>
+    </div>
+
+    <div id="selectedAreaInfo" class="bbox-banner">
+      <span><strong>Selected Coverage:</strong> <span id="coverageLabel">Upload a georeferenced TIFF or draw an area</span></span>
+      <span><strong>BBox:</strong> <span id="coverageBboxText">-</span></span>
+    </div>
+
+    <div class="tile-map-wrap" id="tileMapWrap">
+      <div class="map-draw-controls">
+        <button type="button" id="drawPolyBtn" class="map-draw-btn">&#11040; Draw Polygon (Click Points)</button>
+        <button type="button" id="finishPolyBtn" class="map-draw-btn active hidden">&#10003; Finish Polygon</button>
+        <button type="button" id="drawBoxBtn" class="map-draw-btn">&#9986; Draw Box (Drag)</button>
+        <span id="polyCountBadge" class="map-draw-btn reset hidden" style="cursor:default;background:#ecfdf5;border-color:#86efac;color:#15803d;">0 Polygons</span>
+        <button type="button" id="undoLastPolyBtn" class="map-draw-btn reset hidden">&#8617; Undo Last</button>
+        <button type="button" id="clearCustomBoxBtn" class="map-draw-btn reset hidden">&#8634; Clear All</button>
+      </div>
+      <button type="button" id="tileMapFsBtn" class="map-fs-btn">&#x26F6; Full Screen</button>
+      <div id="tilePreviewMap" style="width:100%;height:100%;"></div>
+    </div>
+  </section>
+
+  <!-- Tile cutting parameters -->
+  <section class="card">
+    <div>
+      <h2 style="margin:0 0 4px;font-size:18px;">Cut Offline Tiles</h2>
+      <p style="margin:0;font-size:13.5px;color:var(--text-muted);">
+        Calculates exact Web Mercator tile indices per zoom level and generates a signed MBTiles / JSON manifest.
+      </p>
+    </div>
+
+    <form id="tileCutForm" class="field-grid" novalidate>
+      <div class="field-row-2">
+        <div class="field">
+          <label for="packageNameInput">Package Name (Optional)</label>
+          <input id="packageNameInput" type="text" placeholder="Auto-generated from selected coverage" />
+        </div>
+        <div class="field">
+          <label for="tileFormatSelect">Tile Format</label>
+          <select id="tileFormatSelect">
+            <option value="mbtiles" selected>MBTiles (SQLite Container)</option>
+            <option value="png">XYZ PNG Tiles</option>
+            <option value="pbf">Vector PBF Tiles</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field-row-2">
+        <div class="field">
+          <label for="minZoomInput">Min Zoom (1-19)</label>
+          <input id="minZoomInput" type="number" min="1" max="19" value="12" required />
+        </div>
+        <div class="field">
+          <label for="maxZoomInput">Max Zoom (1-19)</label>
+          <input id="maxZoomInput" type="number" min="1" max="19" value="16" required />
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Layers to Include</label>
+        <div class="layer-checks" id="layerChecks">
+          <label><input type="checkbox" value="satellite_base" checked /> Satellite Mosaic</label>
+          <label><input type="checkbox" value="osm_base" checked /> OSM Base Map</label>
+        </div>
+      </div>
+
+      <button type="submit" id="cutTilesBtn" class="btn-primary">Cut Offline Map Tiles</button>
+    </form>
+  </section>
+
+  <!-- Generated tile packages -->
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <h2 style="margin:0;font-size:18px;">Generated Tile Packages</h2>
+      <button type="button" id="refreshPackagesBtn" class="back-btn">&#8635; Refresh</button>
+    </div>
+    <div id="packagesList" class="pkg-list"></div>
+  </section>
+</div>
+{% include "myapp/_workspace_end.html" %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+{% include "myapp/_free_map_script.html" %}
+<script>
+  (function () {
+    const loginUrl = "{% url 'ui-login' %}";
+    if (!getAccessToken()) {
+      window.location.replace(loginUrl);
+      return;
+    }
+
+    const alertBox = document.getElementById("tileAlert");
+    let lastRasterBbox = null;
+    let rasterOverlayGroup = null;
+    let rasterLayersById = {};
+    let allRastersVisible = true;
+    let customBbox = null;
+    let customPolygons = []; // Array of closed GeoJSON rings: [[[lon, lat], ...]]
+    let customPolyLayers = []; // Array of L.polygon layers
+    let drawMode = null; // null | "box" | "polygon"
+    let drawStartLatLng = null;
+    let tempRectLayer = null;
+    let currentPolyPoints = []; // Array of L.LatLng
+    let tempPolyLine = null;
+    let tempVertexMarkers = [];
+
+    async function refreshAccessToken() {
+      const refresh = getRefreshToken();
+      if (!refresh) return false;
+      const res = await fetch("/api/auth/token/refresh/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data.access) localStorage.setItem(AUTH_STORAGE_KEYS.access, data.access);
+      if (data.refresh) localStorage.setItem(AUTH_STORAGE_KEYS.refresh, data.refresh);
+      return true;
+    }
+
+    async function authFetch(url, options = {}) {
+      const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+      const headers = {
+        ...(isFormData ? {} : { "Content-Type": "application/json" }),
+        ...(options.headers || {}),
+        Authorization: `Bearer ${getAccessToken()}`,
+      };
+      let res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        const ok = await refreshAccessToken();
+        if (!ok) {
+          clearAuthSession();
+          window.location.replace(loginUrl);
+          return null;
+        }
+        headers.Authorization = `Bearer ${getAccessToken()}`;
+        res = await fetch(url, { ...options, headers });
+      }
+      return res;
+    }
+
+    let tileMap = null;
+
+    function recomputeCustomBbox() {
+      if (!customPolygons.length) {
+        customBbox = null;
+        return;
+      }
+      let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
+      customPolygons.forEach((ring) => {
+        ring.forEach(([lon, lat]) => {
+          if (lon < minLon) minLon = lon;
+          if (lat < minLat) minLat = lat;
+          if (lon > maxLon) maxLon = lon;
+          if (lat > maxLat) maxLat = lat;
+        });
+      });
+      customBbox = [
+        Number(minLon.toFixed(6)),
+        Number(minLat.toFixed(6)),
+        Number(maxLon.toFixed(6)),
+        Number(maxLat.toFixed(6)),
+      ];
+    }
+
+    function updateBboxDisplay() {
+      const label = document.getElementById("coverageLabel");
+      const el = document.getElementById("coverageBboxText");
+      const resetBtn = document.getElementById("clearCustomBoxBtn");
+      const undoBtn = document.getElementById("undoLastPolyBtn");
+      const countBadge = document.getElementById("polyCountBadge");
+      if (customPolygons.length && customBbox && customBbox.length === 4) {
+        label.textContent = "Custom drawn coverage";
+        el.textContent = `Custom Multi-Polygon (${customPolygons.length} polygon${customPolygons.length > 1 ? "s" : ""}): ${customBbox.map((v) => Number(v).toFixed(4)).join(", ")}`;
+        if (resetBtn) resetBtn.classList.remove("hidden");
+        if (undoBtn) undoBtn.classList.remove("hidden");
+        if (countBadge) {
+          countBadge.classList.remove("hidden");
+          countBadge.textContent = `${customPolygons.length} Polygon${customPolygons.length > 1 ? "s" : ""}`;
+        }
+      } else {
+        label.textContent = lastRasterBbox ? "Uploaded TIFF bounds" : "Upload a georeferenced TIFF or draw an area";
+        el.textContent = lastRasterBbox
+          ? lastRasterBbox.map((v) => Number(v).toFixed(4)).join(", ")
+          : "N/A";
+        if (resetBtn) resetBtn.classList.add("hidden");
+        if (undoBtn) undoBtn.classList.add("hidden");
+        if (countBadge) countBadge.classList.add("hidden");
+      }
+    }
+
+    function clearTempDrawing() {
+      if (tempRectLayer && tileMap) {
+        tileMap.removeLayer(tempRectLayer);
+        tempRectLayer = null;
+      }
+      if (tempPolyLine && tileMap) {
+        tileMap.removeLayer(tempPolyLine);
+        tempPolyLine = null;
+      }
+      tempVertexMarkers.forEach((m) => { if (tileMap) tileMap.removeLayer(m); });
+      tempVertexMarkers = [];
+      currentPolyPoints = [];
+      drawStartLatLng = null;
+      const finBtn = document.getElementById("finishPolyBtn");
+      if (finBtn) finBtn.classList.add("hidden");
+    }
+
+    function clearAllCustomPolygons() {
+      clearTempDrawing();
+      customPolyLayers.forEach((l) => { if (tileMap) tileMap.removeLayer(l); });
+      customPolyLayers = [];
+      customPolygons = [];
+      customBbox = null;
+      updateBboxDisplay();
+    }
+
+    function addClosedPolygonFromLatLngs(latlngs) {
+      if (!tileMap || latlngs.length < 3) return;
+      const ring = latlngs.map((ll) => [Number(ll.lng.toFixed(6)), Number(ll.lat.toFixed(6))]);
+      ring.push(ring[0]); // close GeoJSON ring
+      customPolygons.push(ring);
+      const polyLayer = L.polygon(latlngs, {
+        color: "#16a34a",
+        weight: 2.8,
+        dashArray: "6 4",
+        fillColor: "#22c55e",
+        fillOpacity: 0.25,
+      }).addTo(tileMap);
+      polyLayer.bindTooltip(`Polygon #${customPolygons.length}`, { sticky: true });
+      customPolyLayers.push(polyLayer);
+      recomputeCustomBbox();
+      updateBboxDisplay();
+    }
+
+    function setDrawMode(mode) {
+      drawMode = mode;
+      clearTempDrawing();
+      const boxBtn = document.getElementById("drawBoxBtn");
+      const polyBtn = document.getElementById("drawPolyBtn");
+      const mapEl = document.getElementById("tilePreviewMap");
+      if (boxBtn) {
+        boxBtn.classList.toggle("active", mode === "box");
+        boxBtn.textContent = mode === "box" ? "Drag Box... (Cancel)" : "✂ Draw Box (Drag)";
+      }
+      if (polyBtn) {
+        polyBtn.classList.toggle("active", mode === "polygon");
+        polyBtn.textContent = mode === "polygon" ? "Click Map Points... (Cancel)" : "⬡ Draw Polygon (Click Points)";
+      }
+      if (mapEl) mapEl.classList.toggle("drawing-mode", Boolean(mode));
+      if (tileMap) {
+        if (mode === "box") tileMap.dragging.disable();
+        else tileMap.dragging.enable();
+        if (mode === "polygon") tileMap.doubleClickZoom.disable();
+        else tileMap.doubleClickZoom.enable();
+      }
+    }
+
+    function finishActivePolygon() {
+      if (drawMode !== "polygon" || currentPolyPoints.length < 3) return;
+      const pts = currentPolyPoints.slice();
+      clearTempDrawing();
+      addClosedPolygonFromLatLngs(pts);
+      setDrawMode(null);
+    }
+
+    function initTileMap() {
+      tileMap = createFreeMap("tilePreviewMap", { center: [22.5937, 78.9629], zoom: 5 });
+      if (!tileMap) return;
+      rasterOverlayGroup = L.layerGroup().addTo(tileMap);
+
+      tileMap.on("click", (ev) => {
+        if (drawMode !== "polygon") return;
+        currentPolyPoints.push(ev.latlng);
+        const marker = L.circleMarker(ev.latlng, {
+          radius: 5,
+          color: "#14532d",
+          fillColor: "#22c55e",
+          fillOpacity: 1,
+          weight: 2,
+        }).addTo(tileMap);
+        tempVertexMarkers.push(marker);
+
+        if (tempPolyLine) tileMap.removeLayer(tempPolyLine);
+        tempPolyLine = L.polyline(currentPolyPoints, {
+          color: "#16a34a",
+          weight: 2.5,
+          dashArray: "5 5",
+        }).addTo(tileMap);
+
+        if (currentPolyPoints.length >= 3) {
+          document.getElementById("finishPolyBtn").classList.remove("hidden");
+        }
+      });
+
+      tileMap.on("dblclick", (ev) => {
+        if (drawMode !== "polygon") return;
+        L.DomEvent.stop(ev);
+        finishActivePolygon();
+      });
+
+      tileMap.on("mousedown", (ev) => {
+        if (drawMode !== "box") return;
+        drawStartLatLng = ev.latlng;
+        if (tempRectLayer) {
+          tileMap.removeLayer(tempRectLayer);
+          tempRectLayer = null;
+        }
+        tempRectLayer = L.rectangle([drawStartLatLng, drawStartLatLng], {
+          color: "#16a34a",
+          weight: 3,
+          dashArray: "6 4",
+          fillColor: "#22c55e",
+          fillOpacity: 0.25,
+        }).addTo(tileMap);
+      });
+
+      tileMap.on("mousemove", (ev) => {
+        if (drawMode !== "box" || !drawStartLatLng || !tempRectLayer) return;
+        tempRectLayer.setBounds(L.latLngBounds(drawStartLatLng, ev.latlng));
+      });
+
+      tileMap.on("mouseup", (ev) => {
+        if (drawMode !== "box" || !drawStartLatLng) return;
+        const bounds = L.latLngBounds(drawStartLatLng, ev.latlng);
+        drawStartLatLng = null;
+        const sw = bounds.getSouthWest();
+        const ne = bounds.getNorthEast();
+        if (tempRectLayer) {
+          tileMap.removeLayer(tempRectLayer);
+          tempRectLayer = null;
+        }
+        if (Math.abs(ne.lng - sw.lng) > 0.0002 && Math.abs(ne.lat - sw.lat) > 0.0002) {
+          addClosedPolygonFromLatLngs([
+            L.latLng(sw.lat, sw.lng),
+            L.latLng(sw.lat, ne.lng),
+            L.latLng(ne.lat, ne.lng),
+            L.latLng(ne.lat, sw.lng),
+          ]);
+        }
+        setDrawMode(null);
+      });
+    }
+
+    document.getElementById("drawPolyBtn").addEventListener("click", () => {
+      setDrawMode(drawMode === "polygon" ? null : "polygon");
+    });
+
+    document.getElementById("finishPolyBtn").addEventListener("click", finishActivePolygon);
+
+    document.getElementById("drawBoxBtn").addEventListener("click", () => {
+      setDrawMode(drawMode === "box" ? null : "box");
+    });
+
+    document.getElementById("undoLastPolyBtn").addEventListener("click", () => {
+      if (!customPolygons.length) return;
+      customPolygons.pop();
+      const lastLayer = customPolyLayers.pop();
+      if (lastLayer && tileMap) tileMap.removeLayer(lastLayer);
+      recomputeCustomBbox();
+      updateBboxDisplay();
+    });
+
+    document.getElementById("clearCustomBoxBtn").addEventListener("click", clearAllCustomPolygons);
+
+    async function downloadPackageFile(pkgId, fmt, filename) {
+      const res = await authFetch(`/api/v1/gis/tile-packages/${pkgId}/download/?type=${fmt}`);
+      if (!res || !res.ok) {
+        alert("Failed to download package.");
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    async function loadPackages() {
+      const res = await authFetch("/api/v1/gis/tile-packages/");
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const list = (json.data && json.data.results) || [];
+      const container = document.getElementById("packagesList");
+      if (!list.length) {
+        container.innerHTML = '<div style="text-align:center;color:#64748b;padding:24px;">No tile packages yet. Upload a georeferenced TIFF or draw a coverage on the map, then click <strong>Cut Offline Map Tiles</strong>.</div>';
+        return;
+      }
+
+      container.innerHTML = "";
+      list.forEach((p) => {
+        const sizeMb = (p.estimated_size_bytes / (1024 * 1024)).toFixed(2);
+        const zoomRows = ((p.tile_manifest && p.tile_manifest.zoom_levels) || [])
+          .map((z) => `<tr><td>z${z.zoom}</td><td>${z.x_min}..${z.x_max}</td><td>${z.y_min}..${z.y_max}</td><td><strong>${z.tile_count}</strong></td></tr>`)
+          .join("");
+        const card = document.createElement("div");
+        card.className = "pkg-card";
+        card.innerHTML = `
+          <div class="pkg-top">
+            <div>
+              <strong style="font-size:15.5px;">${p.package_name}</strong>
+              <div style="font-size:12.5px;color:#475569;margin-top:2px;">BBox: ${(p.bbox || []).map((v) => Number(v).toFixed(4)).join(", ")}</div>
+            </div>
+            <span style="padding:4px 10px;border-radius:999px;background:#dcfce7;color:#15803d;font-size:12px;font-weight:700;">
+              ${p.total_tiles} tiles • ~${sizeMb} MB
+            </span>
+          </div>
+          <div style="font-size:12px;color:#475569;">
+            Format: <strong>${p.tile_format}</strong> • Zoom: <strong>z${p.min_zoom}-z${p.max_zoom}</strong> • SHA-256: <code>${p.checksum.slice(0, 16)}...</code>
+          </div>
+          <table class="zoom-table">
+            <thead><tr><th>Zoom</th><th>X Range</th><th>Y Range</th><th>Tiles</th></tr></thead>
+            <tbody>${zoomRows}</tbody>
+          </table>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn-primary dl-mbtiles" style="width:auto;margin:0;padding:8px 14px;font-size:13px;">Download .mbtiles</button>
+            <button type="button" class="btn-secondary dl-json" style="padding:8px 14px;font-size:13px;">Download Manifest JSON</button>
+          </div>
+        `;
+        const filenameBase = (p.package_name || "offline-map").replace(/[^\w.-]+/g, "_");
+        card.querySelector(".dl-mbtiles").addEventListener("click", () =>
+          downloadPackageFile(p.id, "mbtiles", `${filenameBase}_z${p.min_zoom}-${p.max_zoom}.mbtiles`)
+        );
+        card.querySelector(".dl-json").addEventListener("click", () =>
+          downloadPackageFile(p.id, "json", `${filenameBase}_manifest.json`)
+        );
+        container.appendChild(card);
+      });
+    }
+
+    document.getElementById("tileCutForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert(alertBox);
+
+      const effectiveBbox = (customBbox && customBbox.length === 4) ? customBbox : lastRasterBbox;
+      if (!effectiveBbox && !customPolygons.length) {
+        showAlert(alertBox, "error", "Upload a georeferenced TIFF or draw a polygon/box on the map first.");
+        alertBox.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+
+      const layerSet = Array.from(document.querySelectorAll("#layerChecks input:checked")).map((cb) => cb.value);
+      const btn = document.getElementById("cutTilesBtn");
+      btn.disabled = true;
+      btn.textContent = "Cutting Tiles...";
+
+      try {
+        const payload = {
+          package_name: document.getElementById("packageNameInput").value.trim(),
+          min_zoom: parseInt(document.getElementById("minZoomInput").value, 10),
+          max_zoom: parseInt(document.getElementById("maxZoomInput").value, 10),
+          tile_format: document.getElementById("tileFormatSelect").value,
+          layer_set: layerSet,
+        };
+        if (effectiveBbox && effectiveBbox.length === 4) {
+          payload.bbox = effectiveBbox;
+        }
+        if (customPolygons.length) {
+          payload.polygons_geojson = {
+            type: "MultiPolygon",
+            coordinates: customPolygons.map((ring) => [ring]),
+          };
+        }
+        const res = await authFetch("/api/v1/gis/tile-packages/", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!res.ok) {
+          const msg = (json.error && json.error.message) || "Tile cut failed.";
+          const fieldMsg = json.error && json.error.field_errors ? " — " + formatApiError(json.error.field_errors) : "";
+          showAlert(alertBox, "error", msg + fieldMsg);
+          alertBox.scrollIntoView({ behavior: "smooth", block: "center" });
+          return;
+        }
+        showAlert(alertBox, "success", `Cut ${json.data.total_tiles} tiles for ${json.data.package_name}!`);
+        await loadPackages();
+        document.getElementById("packagesList").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } catch (err) {
+        showAlert(alertBox, "error", "Network error while cutting tiles.");
+        alertBox.scrollIntoView({ behavior: "smooth", block: "center" });
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Cut Offline Map Tiles";
+      }
+    });
+
+    document.getElementById("refreshPackagesBtn").addEventListener("click", loadPackages);
+
+    const tileMapWrapEl = document.getElementById("tileMapWrap");
+    const tileMapFsBtn = document.getElementById("tileMapFsBtn");
+
+    function updateTileFs(isFs) {
+      tileMapFsBtn.innerHTML = isFs ? "&#10005; Exit Full Screen" : "&#x26F6; Full Screen";
+      if (tileMap) setTimeout(() => tileMap.invalidateSize(), 150);
+    }
+
+    tileMapFsBtn.addEventListener("click", () => {
+      const active = document.fullscreenElement === tileMapWrapEl || tileMapWrapEl.classList.contains("is-fullscreen");
+      if (!active) {
+        tileMapWrapEl.classList.add("is-fullscreen");
+        if (tileMapWrapEl.requestFullscreen) tileMapWrapEl.requestFullscreen().catch(() => { });
+        updateTileFs(true);
+      } else {
+        tileMapWrapEl.classList.remove("is-fullscreen");
+        if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => { });
+        updateTileFs(false);
+      }
+    });
+
+    document.addEventListener("fullscreenchange", () => {
+      const native = document.fullscreenElement === tileMapWrapEl;
+      if (!native) tileMapWrapEl.classList.remove("is-fullscreen");
+      updateTileFs(native);
+    });
+
+    async function showRasterOnMap(raster, zoomToIt = true) {
+      if (!tileMap || !rasterOverlayGroup || typeof L === "undefined") return;
+      if (!raster.preview_url || !raster.bbox || raster.bbox.length !== 4) {
+        if (zoomToIt) {
+          showAlert(alertBox, "error", "This TIFF has no usable georeferenced bounds. Draw the coverage manually on the map.");
+        }
+        return;
+      }
+      const [minLon, minLat, maxLon, maxLat] = raster.bbox;
+      const bounds = [[minLat, minLon], [maxLat, maxLon]];
+      if (zoomToIt || !lastRasterBbox) {
+        lastRasterBbox = raster.bbox;
+        updateBboxDisplay();
+      }
+
+      if (rasterLayersById[raster.id]) {
+        rasterOverlayGroup.removeLayer(rasterLayersById[raster.id]);
+      }
+      const layer = L.imageOverlay(raster.preview_url, bounds, { opacity: 0.88 });
+      rasterLayersById[raster.id] = layer;
+      if (allRastersVisible) {
+        layer.addTo(rasterOverlayGroup);
+      }
+
+      const hideBtn = document.getElementById("hideRasterOverlayBtn");
+      if (hideBtn) {
+        hideBtn.classList.remove("hidden");
+        hideBtn.textContent = allRastersVisible ? "Hide All TIFFs" : "Show All TIFFs";
+      }
+      if (zoomToIt) {
+        tileMap.fitBounds(bounds, { padding: [26, 26], maxZoom: 16, animate: true });
+      }
+
+    }
+
+    async function loadUploadedRasters() {
+      const res = await authFetch("/api/v1/gis/rasters/");
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const list = (json.data && json.data.results) || [];
+      const box = document.getElementById("uploadedRastersList");
+      lastRasterBbox = null;
+      rasterLayersById = {};
+      if (rasterOverlayGroup) rasterOverlayGroup.clearLayers();
+      updateBboxDisplay();
+      if (!list.length) {
+        const hideBtn = document.getElementById("hideRasterOverlayBtn");
+        if (hideBtn) hideBtn.classList.add("hidden");
+        box.innerHTML = '<div style="font-size:12.5px;color:#64748b;">No GeoTIFF tiles uploaded yet.</div>';
+        return;
+      }
+      box.innerHTML = "";
+      let zoomedToRaster = false;
+      list.forEach((r) => {
+        const hasBounds = r.bbox && r.bbox.length === 4;
+        showRasterOnMap(r, hasBounds && !zoomedToRaster);
+        if (hasBounds) zoomedToRaster = true;
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;";
+        const bboxText = r.bbox && r.bbox.length === 4
+          ? r.bbox.map((v) => Number(v).toFixed(4)).join(", ")
+          : "No georeferenced bounds";
+        row.innerHTML = `
+          <div>
+            <strong style="font-size:13.5px;">${r.title}</strong>
+            <div style="font-size:12px;color:#475569;">${r.width}x${r.height}px (${r.band_count} bands) • BBox: ${bboxText}</div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="back-btn show-tiff-btn" style="padding:6px 12px;font-size:12px;border-color:#15803d;color:#14532d;">Zoom to TIFF</button>
+            <button type="button" class="back-btn del-tiff-btn" style="padding:6px 10px;font-size:12px;border-color:#fecaca;color:#b91c1c;">Delete</button>
+          </div>
+        `;
+        row.querySelector(".show-tiff-btn").addEventListener("click", () => {
+          allRastersVisible = true;
+          showRasterOnMap(r, true);
+        });
+        row.querySelector(".del-tiff-btn").addEventListener("click", async () => {
+          const delRes = await authFetch(`/api/v1/gis/rasters/${r.id}/`, { method: "DELETE" });
+          if (delRes && delRes.ok) {
+            if (rasterLayersById[r.id] && rasterOverlayGroup) {
+              rasterOverlayGroup.removeLayer(rasterLayersById[r.id]);
+              delete rasterLayersById[r.id];
+            }
+            loadUploadedRasters();
+          }
+        });
+        box.appendChild(row);
+      });
+    }
+
+    document.getElementById("hideRasterOverlayBtn").addEventListener("click", () => {
+      allRastersVisible = !allRastersVisible;
+      if (rasterOverlayGroup) {
+        rasterOverlayGroup.clearLayers();
+        if (allRastersVisible) {
+          Object.values(rasterLayersById).forEach((layer) => layer.addTo(rasterOverlayGroup));
+        }
+      }
+      document.getElementById("hideRasterOverlayBtn").textContent = allRastersVisible ? "Hide All TIFFs" : "Show All TIFFs";
+    });
+
+    document.getElementById("tiffUploadForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert(alertBox);
+      const fileInput = document.getElementById("tiffFileInput");
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) {
+        showAlert(alertBox, "error", "Please select a .tif or .tiff file.");
+        return;
+      }
+      const fd = new FormData();
+      fd.append("file", file);
+      const titleVal = document.getElementById("tiffTitleInput").value.trim();
+      if (titleVal) fd.append("title", titleVal);
+
+      const btn = document.getElementById("uploadTiffBtn");
+      btn.disabled = true;
+      btn.textContent = "Uploading & Processing...";
+      try {
+        const res = await authFetch("/api/v1/gis/rasters/", { method: "POST", body: fd });
+        if (!res) return;
+        const json = await res.json();
+        if (!res.ok) {
+          showAlert(alertBox, "error", (json.error && json.error.message) || "TIFF upload failed.");
+          return;
+        }
+        const raster = json.data;
+        showAlert(alertBox, "success", `Uploaded ${raster.title}.`);
+        fileInput.value = "";
+        document.getElementById("tiffTitleInput").value = "";
+        await loadUploadedRasters();
+        await showRasterOnMap(raster);
+      } catch (err) {
+        showAlert(alertBox, "error", "Network error while uploading TIFF.");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Upload & Show on Map";
+      }
+    });
+
+    initTileMap();
+    loadUploadedRasters();
+    loadPackages();
+  })();
+</script>
+{% endblock %}

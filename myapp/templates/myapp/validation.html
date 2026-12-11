@@ -1,0 +1,393 @@
+{% extends "myapp/base.html" %}
+{% block title %}Validation Queue | FRI Tree Census{% endblock %}
+
+{% block extra_styles %}
+<style>
+  .page-shell {
+    align-items: flex-start;
+    padding: 20px 16px 40px;
+  }
+
+  .val-shell {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto;
+    display: grid;
+    gap: 16px;
+  }
+
+  .top-nav {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+  }
+
+  .back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 13px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-muted);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .back-btn:hover {
+    background: #ecfdf5;
+    text-decoration: none;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 18px 20px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+    display: grid;
+    gap: 14px;
+  }
+
+  .status-tabs {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .tab-pill {
+    padding: 7px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: #ffffff;
+    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .tab-pill.active {
+    background: #177838;
+    border-color: #177838;
+    color: #ffffff;
+  }
+
+  .tree-val-card {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 18px;
+    background: var(--surface-muted);
+    display: grid;
+    gap: 12px;
+  }
+
+  .badge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+
+  .badge-PENDING_REVIEW {
+    background: #fef3c7;
+    color: #92400e;
+  }
+
+  .badge-NEEDS_CORRECTION {
+    background: #ffedd5;
+    color: #9a3412;
+  }
+
+  .badge-APPROVED {
+    background: #dcfce7;
+    color: #166534;
+  }
+
+  .badge-REJECTED {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+
+  .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 8px;
+    font-size: 13px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 12px;
+  }
+
+  .decision-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .decision-row input {
+    flex: 1;
+    min-width: 220px;
+    padding: 9px 12px;
+    border-radius: 9px;
+    border: 1px solid #cbd5e1;
+    font-size: 13px;
+  }
+
+  .dec-btn {
+    padding: 8px 13px;
+    border-radius: 9px;
+    font-size: 12.5px;
+    font-weight: 700;
+    border: none;
+    cursor: pointer;
+  }
+
+  .dec-approve {
+    background: #16a34a;
+    color: #ffffff;
+  }
+
+  .dec-return {
+    background: #f59e0b;
+    color: #ffffff;
+  }
+
+  .dec-reject {
+    background: #dc2626;
+    color: #ffffff;
+  }
+
+  .photo-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .photo-row img {
+    width: 70px;
+    height: 70px;
+    border-radius: 8px;
+    object-fit: cover;
+    border: 1px solid #cbd5e1;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+{% include "myapp/_workspace_start.html" with active_nav="validation" %}
+<div class="val-shell">
+  <nav class="top-nav">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div>
+        <h1 style="margin:0;font-size:19px;">Validation &amp; Approval Queue</h1>
+        <div style="font-size:12px;color:var(--text-muted);">
+          Supervisor / Admin Review (`/api/v1/validation/queue/` &amp; `/decision/`)
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a href="{% url 'ui-gis-map' %}" class="back-btn">Live GIS Map</a>
+      <a href="{% url 'ui-my-surveys' %}" class="back-btn">My Surveys</a>
+    </div>
+  </nav>
+
+  <div id="valAlert" class="alert" role="alert"></div>
+
+  <section class="card" id="accessGuardNotice" class="hidden" style="display:none;">
+    <div style="color:#b91c1c;font-weight:600;font-size:14px;">
+      Only Supervisors or Admins can access the Validation Queue.
+    </div>
+  </section>
+
+  <section class="card" id="queueCard">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div class="status-tabs" id="statusTabs">
+        <button type="button" class="tab-pill active" data-status="PENDING_REVIEW">Pending Review</button>
+        <button type="button" class="tab-pill" data-status="NEEDS_CORRECTION">Needs Correction</button>
+        <button type="button" class="tab-pill" data-status="APPROVED">Approved</button>
+        <button type="button" class="tab-pill" data-status="REJECTED">Rejected</button>
+        <button type="button" class="tab-pill" data-status="all">All</button>
+      </div>
+      <button type="button" id="refreshQueueBtn" class="back-btn">&#8635; Refresh</button>
+    </div>
+
+    <div id="queueList" style="display:grid;gap:12px;"></div>
+  </section>
+</div>
+{% include "myapp/_workspace_end.html" %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  (function () {
+    const loginUrl = "{% url 'ui-login' %}";
+    if (!getAccessToken()) {
+      window.location.replace(loginUrl);
+      return;
+    }
+
+    const cachedUser = JSON.parse(localStorage.getItem(AUTH_STORAGE_KEYS.user) || "{}");
+    const role = (cachedUser.role || "surveyor").toLowerCase();
+    const isReviewer = role === "supervisor" || role === "superadmin";
+
+    if (!isReviewer) {
+      document.getElementById("accessGuardNotice").style.display = "block";
+      document.getElementById("queueCard").classList.add("hidden");
+      return;
+    }
+
+    const alertBox = document.getElementById("valAlert");
+    let currentStatus = "PENDING_REVIEW";
+
+    async function refreshAccessToken() {
+      const refresh = getRefreshToken();
+      if (!refresh) return false;
+      const res = await fetch("/api/auth/token/refresh/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data.access) localStorage.setItem(AUTH_STORAGE_KEYS.access, data.access);
+      if (data.refresh) localStorage.setItem(AUTH_STORAGE_KEYS.refresh, data.refresh);
+      return true;
+    }
+
+    async function authFetch(url, options = {}) {
+      const headers = {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+        Authorization: `Bearer ${getAccessToken()}`,
+      };
+      let res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        const ok = await refreshAccessToken();
+        if (!ok) {
+          clearAuthSession();
+          window.location.replace(loginUrl);
+          return null;
+        }
+        headers.Authorization = `Bearer ${getAccessToken()}`;
+        res = await fetch(url, { ...options, headers });
+      }
+      return res;
+    }
+
+    async function submitDecision(tree, decision, reason) {
+      hideAlert(alertBox);
+      if ((decision === "RETURN_FOR_CORRECTION" || decision === "REJECT") && !reason.trim()) {
+        showAlert(alertBox, "error", "Please enter a reason when returning or rejecting an observation.");
+        return;
+      }
+      const res = await authFetch(`/api/v1/validation/${tree.id}/decision/`, {
+        method: "POST",
+        body: JSON.stringify({
+          decision,
+          reason: reason.trim(),
+          version: tree.version,
+        }),
+      });
+      if (!res) return;
+      const json = await res.json();
+      if (!res.ok) {
+        showAlert(alertBox, "error", (json.error && json.error.message) || "Failed to record decision.");
+        return;
+      }
+      showAlert(alertBox, "success", `Updated ${tree.tree_tag_id} -> ${json.data.tree.approval_status}`);
+      await loadQueue();
+    }
+
+    function renderQueue(items) {
+      const box = document.getElementById("queueList");
+      box.innerHTML = "";
+      if (!items.length) {
+        box.innerHTML = '<div style="padding:26px;text-align:center;color:#64748b;">No tree observations in this validation bucket.</div>';
+        return;
+      }
+
+      items.forEach((t) => {
+        const card = document.createElement("div");
+        card.className = "tree-val-card";
+        const photosHtml = (t.photos || [])
+          .filter((p) => p.file_url)
+          .map((p) => `<img src="${p.file_url}" alt="${p.original_filename}" />`)
+          .join("");
+        const historyHtml = (t.validation_decisions || [])
+          .map((d) => `<div style="font-size:11.5px;color:#475569;">Rev ${d.revision}: <strong>${d.decision}</strong> by ${d.reviewer_username} (${d.reason || "No comment"})</div>`)
+          .join("");
+
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div>
+              <strong style="font-size:15.5px;">${t.tree_tag_id} (#${t.tree_number})</strong>
+              <div style="font-size:13px;color:#475569;">${t.species_display} • Surveyor: ${t.surveyor_username} (${t.surveyor_email})</div>
+            </div>
+            <span class="badge badge-${t.approval_status}">${t.approval_status} • v${t.version}</span>
+          </div>
+
+          <div class="meta-grid">
+            <div><strong>Health:</strong> ${t.health_status}${t.health_notes ? ` (${t.health_notes})` : ""}</div>
+            <div><strong>Dimensions:</strong> H ${t.height_m || "-"}m / G ${t.trunk_girth_cm || "-"}cm</div>
+            <div><strong>Coordinates:</strong> ${t.latitude}, ${t.longitude}${t.altitude_m ? ` • Alt ${t.altitude_m}m` : ""}</div>
+            <div><strong>GPS Quality:</strong> ${t.coordinate_quality_status} (±${t.horizontal_accuracy_m || "-"}m)</div>
+            <div><strong>Area:</strong> ${t.offline_area_name || "-"}</div>
+            <div><strong>Survey Type:</strong> ${t.survey_type}</div>
+          </div>
+
+          ${photosHtml ? `<div class="photo-row">${photosHtml}</div>` : ""}
+          ${historyHtml ? `<div>${historyHtml}</div>` : ""}
+
+          <div class="decision-row">
+            <input type="text" class="reason-input" placeholder="Reviewer reason / observation note (required for Return / Reject)..." />
+            <button type="button" class="dec-btn dec-approve">Approve</button>
+            <button type="button" class="dec-btn dec-return">Return</button>
+            <button type="button" class="dec-btn dec-reject">Reject</button>
+          </div>
+        `;
+        const reasonInput = card.querySelector(".reason-input");
+        card.querySelector(".dec-approve").addEventListener("click", () => submitDecision(t, "APPROVE", reasonInput.value));
+        card.querySelector(".dec-return").addEventListener("click", () => submitDecision(t, "RETURN_FOR_CORRECTION", reasonInput.value));
+        card.querySelector(".dec-reject").addEventListener("click", () => submitDecision(t, "REJECT", reasonInput.value));
+        box.appendChild(card);
+      });
+    }
+
+    async function loadQueue() {
+      const res = await authFetch(`/api/v1/validation/queue/?approval_status=${encodeURIComponent(currentStatus)}`);
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      renderQueue((json.data && json.data.results) || []);
+    }
+
+    document.querySelectorAll("#statusTabs .tab-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#statusTabs .tab-pill").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentStatus = btn.dataset.status;
+        loadQueue();
+      });
+    });
+
+    document.getElementById("refreshQueueBtn").addEventListener("click", loadQueue);
+    loadQueue();
+  })();
+</script>
+{% endblock %}

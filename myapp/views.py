@@ -1,0 +1,3462 @@
+import json
+import logging
+import uuid
+from datetime import timedelta
+from smtplib import SMTPException
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.contrib.gis.geos import Polygon
+from django.core.exceptions import PermissionDenied, ValidationError as DjangoValidationError
+from django.core.mail import send_mail
+from django.db import transaction
+from django.db.models import Count, Q
+from django.http import HttpResponse
+from django.shortcuts import render
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.parsers import FileUploadParser, FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from myapp.geoserver import GeoServerService, GeoServerUnavailableError
+from myapp.models import (
+    AdministrativeArea,
+    AuditEvent,
+    OfflineMapPackage,
+    PasswordResetOTP,
+    SurveyAssignment,
+    SurveySession,
+    SyncBatch,
+    TreeObservation,
+    TreePhoto,
+    TreeSpecies,
+    SurveyorLocationLog,
+    UploadedRasterTile,
+)
+from myapp.permissions import IsSuperAdmin, IsSupervisorOrSuperAdmin, IsSurveyorOrAbove
+from myapp.responses import api_error, api_success
+from myapp.serializers import (
+    AdministrativeAreaSerializer,
+    AdministrativeAreaWriteSerializer,
+    AdminUserCreateSerializer,
+    AdminUserSerializer,
+    AdminUserUpdateSerializer,
+    AuditEventSerializer,
+    ChangePasswordSerializer,
+    ForgotPasswordSerializer,
+    LoginSerializer,
+    LogoutSerializer,
+    MediaUploadCompleteSerializer,
+    MediaUploadSessionCreateSerializer,
+    OfflineMapPackageSerializer,
+    ResetPasswordSerializer,
+    SignupSerializer,
+    SurveyAssignmentSerializer,
+    SurveyAssignmentWriteSerializer,
+    SurveySessionSerializer,
+    SurveySessionUpdateSerializer,
+    SupervisorNodeSerializer,
+    SurveyorNodeSerializer,
+    SyncBatchInputSerializer,
+    SyncBatchSerializer,
+    TileCutRequestSerializer,
+    SurveyorLocationLogSerializer,
+    SurveyorLocationPingSerializer,
+    UploadedRasterTileSerializer,
+    TreeObservationCreateSerializer,
+    TreeObservationSerializer,
+    TreeObservationUpdateSerializer,
+    TreePhotoSerializer,
+    TreeSpeciesCreateSerializer,
+    TreeSpeciesSerializer,
+    TreeSpeciesUpdateSerializer,
+    UserProfileSerializer,
+    ValidationDecisionInputSerializer,
+    VerifyOTPSerializer,
+)
+from myapp.services import (
+    AdminUserService,
+    AuditService,
+    ConflictError,
+    MediaService,
+    SurveyAssignmentService,
+    SyncService,
+    TileCutterService,
+    RasterTileService,
+    TreeObservationService,
+    ValidationService,
+)
+
+User = get_user_model()
+logger = logging.getLogger(__name__)
+
+
+class SignupAPIView(APIView):
+    """Register a new user and return JWT access/refresh tokens."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = SignupSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+
+        refresh = RefreshToken.for_user(user)
+        return Response(
+            {
+                "message": "User registered successfully.",
+                "user": UserProfileSerializer(user).data,
+                "tokens": {
+                    "refresh": str(refresh),
+                    "access": str(refresh.access_token),
+                },
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class LoginAPIView(APIView):
+    """Authenticate a user using email and password and return JWT tokens."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = LoginSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        validated = serializer.validated_data
+
+        return Response(
+            {
+                "message": "Login successful.",
+                "user": UserProfileSerializer(validated["user"]).data,
+                "tokens": {
+                    "refresh": validated["refresh"],
+                    "access": validated["access"],
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class LogoutAPIView(APIView):
+    """Blacklist the provided refresh token to log out the user."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = LogoutSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response({"message": "Logged out successfully."}, status=status.HTTP_200_OK)
+
+
+class ProfileAPIView(APIView):
+    """Retrieve or update the currently authenticated user's profile."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(UserProfileSerializer(request.user).data, status=status.HTTP_200_OK)
+
+    def patch(self, request):
+        serializer = UserProfileSerializer(request.user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(
+            {
+                "message": "Profile updated successfully.",
+                "user": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ChangePasswordAPIView(APIView):
+    """Allow an authenticated user to change their password."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response({"message": "Password changed successfully."}, status=status.HTTP_200_OK)
+
+
+def _get_active_otp_for_email(email: str):
+    """Return (user, latest unused PasswordResetOTP) or (None, None)."""
+    user = User.objects.filter(email__iexact=email, is_active=True).first()
+    if not user:
+        return None, None
+    otp_obj = PasswordResetOTP.objects.filter(user=user, is_used=False).first()
+    return user, otp_obj
+
+
+class ForgotPasswordAPIView(APIView):
+    """Send a 6-digit OTP to the user's registered email for password reset."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = ForgotPasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"]
+
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        if user:
+            _, raw_otp = PasswordResetOTP.create_otp_for_user(user)
+            subject = "Password Reset OTP"
+            message = (
+                f"Hello {user.username},\n\n"
+                f"Your 6-digit OTP for password reset is: {raw_otp}\n"
+                f"This OTP is valid for {PasswordResetOTP.OTP_EXPIRY_MINUTES} minutes.\n\n"
+                "If you did not request a password reset, please ignore this email."
+            )
+            try:
+                send_mail(
+                    subject=subject,
+                    message=message,
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[user.email],
+                    fail_silently=False,
+                )
+            except (SMTPException, OSError):
+                logger.exception("Failed to send password reset OTP email to %s", user.email)
+                return Response(
+                    {"detail": "Unable to send OTP email. Please check SMTP configuration."},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+
+        return Response(
+            {
+                "message": "If an account with this email exists, a 6-digit OTP has been sent."
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class VerifyOTPAPIView(APIView):
+    """Verify a 6-digit password reset OTP sent to the user's email."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = VerifyOTPSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"]
+        otp = serializer.validated_data["otp"]
+
+        _, otp_obj = _get_active_otp_for_email(email)
+        if not otp_obj:
+            return Response(
+                {"detail": "Invalid or expired OTP."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        is_valid, detail = otp_obj.verify(otp)
+        if not is_valid:
+            return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({"message": detail}, status=status.HTTP_200_OK)
+
+
+class ResetPasswordAPIView(APIView):
+    """Reset the user's password after verifying the 6-digit email OTP."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = ResetPasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        email = serializer.validated_data["email"]
+        otp = serializer.validated_data["otp"]
+        new_password = serializer.validated_data["new_password"]
+
+        user, otp_obj = _get_active_otp_for_email(email)
+        if not user or not otp_obj:
+            return Response(
+                {"detail": "Invalid or expired OTP."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        is_valid, detail = otp_obj.verify(otp)
+        if not is_valid:
+            return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            validate_password(new_password, user=user)
+        except DjangoValidationError as exc:
+            return Response(
+                {"new_password": list(exc.messages)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user.set_password(new_password)
+        user.save(update_fields=["password"])
+        otp_obj.is_used = True
+        otp_obj.save(update_fields=["is_used"])
+
+        return Response(
+            {"message": "Password has been reset successfully."},
+            status=status.HTTP_200_OK,
+        )
+
+
+def login_page(request):
+    """Render the JWT login page."""
+    return render(request, "myapp/login.html")
+
+
+def signup_page(request):
+    """Render the JWT signup page."""
+    return render(request, "myapp/signup.html")
+
+
+def forgot_password_page(request):
+    """Render the 3-step email OTP forgot-password page."""
+    return render(request, "myapp/forgot_password.html")
+
+
+def dashboard_page(request):
+    """Render the authenticated user dashboard and profile page."""
+    return render(request, "myapp/dashboard.html")
+
+
+def new_survey_page(request):
+    """Render the New Tree Survey testing UI (Screenshots 1, 2, 4, 5)."""
+    return render(request, "myapp/new_survey.html")
+
+
+def my_surveys_page(request):
+    """Render the My Surveys list and surveyor counts UI (Screenshot 3)."""
+    return render(request, "myapp/my_surveys.html")
+
+
+def _correlation_id(request) -> str:
+    return (
+        request.headers.get("X-Correlation-ID")
+        or request.headers.get("Idempotency-Key")
+        or str(uuid.uuid4())
+    )
+
+
+def _paginate_queryset(request, queryset):
+    try:
+        limit = int(request.query_params.get("limit", 25))
+        offset = int(request.query_params.get("offset", 0))
+    except (TypeError, ValueError):
+        limit, offset = 25, 0
+    limit = max(1, min(limit, 100))
+    offset = max(0, offset)
+    total = queryset.count()
+    items = queryset[offset : offset + limit]
+    return items, {"total": total, "limit": limit, "offset": offset}
+
+
+class TreeSpeciesListCreateAPIView(APIView):
+    """List seeded Indian tree species (with search) or add a custom species entry."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        qs = TreeSpecies.objects.all()
+        q = (request.query_params.get("q") or "").strip()
+        if q:
+            qs = qs.filter(
+                Q(hindi_name_hinglish__icontains=q)
+                | Q(english_name__icontains=q)
+                | Q(scientific_name__icontains=q)
+            )
+        category = (request.query_params.get("category") or "").strip()
+        if category:
+            qs = qs.filter(category__iexact=category)
+
+        growth_form = (request.query_params.get("growth_form") or "").strip()
+        if growth_form:
+            qs = qs.filter(growth_form__iexact=growth_form)
+
+        serializer = TreeSpeciesSerializer(qs, many=True)
+        return api_success(
+            {"count": qs.count(), "species": serializer.data},
+            request_id=_correlation_id(request),
+        )
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        serializer = TreeSpeciesCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid species entry.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+
+        data = serializer.validated_data
+        existing = TreeSpecies.objects.filter(
+            hindi_name_hinglish__iexact=data["hindi_name_hinglish"],
+            scientific_name__iexact=data["scientific_name"],
+        ).first()
+        if existing:
+            return api_success(
+                TreeSpeciesSerializer(existing).data,
+                http_status=status.HTTP_200_OK,
+                request_id=corr_id,
+            )
+
+        with transaction.atomic():
+            species = TreeSpecies.objects.create(
+                hindi_name_hinglish=data["hindi_name_hinglish"],
+                english_name=data["english_name"],
+                scientific_name=data["scientific_name"],
+                category=data["category"],
+                tree_category=data["tree_category"],
+                growth_form=data["growth_form"],
+                additional_categories=data["additional_categories"],
+                is_custom=True,
+                created_by=request.user,
+            )
+            AuditService.record(
+                actor=request.user,
+                action="CUSTOM_SPECIES_CREATED",
+                entity_type="TreeSpecies",
+                entity_id=species.id,
+                after_data={
+                    "hindi_name_hinglish": species.hindi_name_hinglish,
+                    "scientific_name": species.scientific_name,
+                },
+                correlation_id=corr_id,
+            )
+
+        return api_success(
+            TreeSpeciesSerializer(species).data,
+            http_status=status.HTTP_201_CREATED,
+            request_id=corr_id,
+        )
+
+
+class SurveySessionListCreateAPIView(APIView):
+    """Create or list survey sessions (Tree Survey, General Survey, Household Survey)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        qs = SurveySession.objects.select_related("surveyor").all()
+        if not (request.user.is_superuser or request.user.role in ("supervisor", "admin", "superadmin")):
+            qs = qs.filter(surveyor=request.user)
+        items, pagination = _paginate_queryset(request, qs)
+        return api_success(
+            {
+                "results": SurveySessionSerializer(items, many=True).data,
+                "pagination": pagination,
+            },
+            request_id=_correlation_id(request),
+        )
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        survey_type = request.data.get("survey_type", SurveySession.SurveyType.TREE_SURVEY)
+        if survey_type not in dict(SurveySession.SurveyType.choices):
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid survey_type.",
+                field_errors={"survey_type": ["Must be TREE_SURVEY, GENERAL_SURVEY, or HOUSEHOLD_SURVEY."]},
+                correlation_id=corr_id,
+            )
+
+        survey_code = request.data.get("survey_code") or f"SURV-{int(timezone.now().timestamp() * 1000)}"
+        session = SurveySession.objects.create(
+            survey_code=survey_code,
+            surveyor=request.user,
+            survey_type=survey_type,
+            offline_area_name=request.data.get("offline_area_name", "Delhi Central Zone (10-18)"),
+            status=SurveySession.Status.OPEN,
+        )
+        return api_success(
+            SurveySessionSerializer(session).data,
+            http_status=status.HTTP_201_CREATED,
+            request_id=corr_id,
+        )
+
+
+class MySurveySummaryAPIView(APIView):
+    """Return survey counts and per-surveyor breakdown (Daily Survey Counts & My Surveys stats)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        today = timezone.localdate()
+
+        is_superadmin = bool(request.user.is_superuser or request.user.role == User.Role.ADMIN)
+        is_supervisor = bool(not is_superadmin and request.user.role == User.Role.SUPERVISOR)
+        role_scope = "admin" if is_superadmin else ("supervisor" if is_supervisor else "surveyor")
+
+        scoped_qs = TreeObservationService.scoped_queryset_for_user(request.user)
+        summary_qs = scoped_qs if (is_supervisor or is_superadmin) else TreeObservation.objects.filter(surveyor=request.user)
+
+        my_health_counts = {
+            h: summary_qs.filter(health_status=h).count()
+            for h, _ in TreeObservation.HealthStatus.choices
+        }
+        my_approval_counts = {
+            a: summary_qs.filter(approval_status=a).count()
+            for a, _ in TreeObservation.ApprovalStatus.choices
+        }
+
+        payload = {
+            "role_scope": role_scope,
+            "surveyor": {
+                "id": request.user.id,
+                "username": request.user.username,
+                "email": request.user.email,
+                "role": request.user.role,
+            },
+            "total_surveys": summary_qs.count(),
+            "today_surveys": summary_qs.filter(captured_at__date=today).count(),
+            "health_breakdown": my_health_counts,
+            "approval_breakdown": my_approval_counts,
+        }
+
+        if is_superadmin or is_supervisor:
+            per_user = (
+                scoped_qs.values(
+                    "surveyor_id", "surveyor__username", "surveyor__email", "surveyor__role"
+                )
+                .annotate(
+                    total_surveys=Count("id"),
+                    healthy_count=Count("id", filter=Q(health_status="Healthy")),
+                    approved_count=Count("id", filter=Q(approval_status="APPROVED")),
+                )
+                .order_by("-total_surveys")
+            )
+            payload["surveyor_counts"] = list(per_user)
+
+        return api_success(payload, request_id=corr_id)
+
+
+class TreeObservationListCreateAPIView(APIView):
+    """List scoped tree observations (My Surveys / Team Surveys) or create a new observation."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        qs = TreeObservationService.scoped_queryset_for_user(request.user)
+
+        mine_only = request.query_params.get("mine", "").lower() in ("1", "true", "yes")
+        if mine_only:
+            qs = qs.filter(surveyor=request.user)
+
+        surveyor_id = request.query_params.get("surveyor_id")
+        if surveyor_id and (request.user.is_superuser or request.user.role in ("supervisor", "admin", "superadmin")):
+            qs = qs.filter(surveyor_id=surveyor_id)
+
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(
+                Q(tree_tag_id__icontains=search)
+                | Q(tree_number__icontains=search)
+                | Q(survey_code__icontains=search)
+                | Q(custom_species_name__icontains=search)
+                | Q(species__hindi_name_hinglish__icontains=search)
+                | Q(species__english_name__icontains=search)
+                | Q(species__scientific_name__icontains=search)
+            )
+
+        health_status = (request.query_params.get("health_status") or "").strip()
+        if health_status and health_status.lower() != "all":
+            qs = qs.filter(health_status__iexact=health_status)
+
+        survey_type = (request.query_params.get("survey_type") or "").strip()
+        if survey_type:
+            qs = qs.filter(survey_type=survey_type)
+
+        approval_status = (request.query_params.get("approval_status") or "").strip()
+        if approval_status:
+            qs = qs.filter(approval_status=approval_status)
+
+        items, pagination = _paginate_queryset(request, qs)
+        serializer = TreeObservationSerializer(items, many=True, context={"request": request})
+        return api_success(
+            {"results": serializer.data, "pagination": pagination},
+            request_id=corr_id,
+        )
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        payload_data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        idem_key = request.headers.get("Idempotency-Key")
+        if idem_key and not payload_data.get("client_record_uuid"):
+            try:
+                payload_data["client_record_uuid"] = str(uuid.UUID(idem_key))
+            except ValueError:
+                pass
+
+        serializer = TreeObservationCreateSerializer(data=payload_data)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Submitted tree survey payload is invalid.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+
+        try:
+            tree, created = TreeObservationService.create_observation(
+                actor=request.user,
+                data=serializer.validated_data,
+                correlation_id=corr_id,
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="GPS_OR_FIELD_VALIDATION_ERROR",
+                message="Validation failed for submitted tree observation.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+        except PermissionDenied as exc:
+            return api_error(
+                code="FORBIDDEN",
+                message=str(exc),
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+
+        return api_success(
+            TreeObservationSerializer(tree, context={"request": request}).data,
+            http_status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+            request_id=corr_id,
+        )
+
+
+class TreeObservationDetailAPIView(APIView):
+    """Retrieve or update a single tree observation with optimistic concurrency."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def _get_tree(self, request, id):
+        qs = TreeObservationService.scoped_queryset_for_user(request.user)
+        return qs.filter(id=id).first()
+
+    def get(self, request, id):
+        corr_id = _correlation_id(request)
+        tree = self._get_tree(request, id)
+        if not tree:
+            return api_error(
+                code="NOT_FOUND",
+                message="Tree observation not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        return api_success(
+            TreeObservationSerializer(tree, context={"request": request}).data,
+            request_id=corr_id,
+        )
+
+    def patch(self, request, id):
+        corr_id = _correlation_id(request)
+        tree = self._get_tree(request, id)
+        if not tree:
+            return api_error(
+                code="NOT_FOUND",
+                message="Tree observation not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+
+        serializer = TreeObservationUpdateSerializer(data=request.data, partial=True)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid update payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+
+        expected_version = serializer.validated_data.get("version") or request.headers.get("If-Match")
+        try:
+            updated = TreeObservationService.update_observation(
+                actor=request.user,
+                tree=tree,
+                data=serializer.validated_data,
+                expected_version=expected_version,
+                correlation_id=corr_id,
+            )
+        except ConflictError as exc:
+            return api_error(
+                code="STALE_RECORD_VERSION",
+                message=exc.message,
+                http_status=status.HTTP_409_CONFLICT,
+                correlation_id=corr_id,
+                extra={"current_server_version": exc.current_version},
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Validation failed during update.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+        except PermissionDenied as exc:
+            return api_error(
+                code="FORBIDDEN",
+                message=str(exc),
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+
+        return api_success(
+            TreeObservationSerializer(updated, context={"request": request}).data,
+            request_id=corr_id,
+        )
+
+    def put(self, request, id):
+        return self.patch(request, id)
+
+    def delete(self, request, id):
+        corr_id = _correlation_id(request)
+        tree = self._get_tree(request, id)
+        if not tree:
+            return api_error(
+                code="NOT_FOUND",
+                message="Tree observation not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+
+        archive_only = request.query_params.get("archive", "").lower() in ("1", "true", "yes")
+        reason = request.data.get("reason", "") if isinstance(request.data, dict) else ""
+        try:
+            result = TreeObservationService.delete_observation(
+                actor=request.user,
+                tree=tree,
+                reason=reason,
+                archive_only=archive_only,
+                correlation_id=corr_id,
+            )
+        except PermissionDenied as exc:
+            return api_error(
+                code="FORBIDDEN",
+                message=str(exc),
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+        return api_success(result, request_id=corr_id)
+
+
+class SyncPolicyAPIView(APIView):
+    """Return server-enforced chunked sync limits and retry/dedup rules for mobile SQLite sync."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        return api_success(
+            {
+                "max_records_per_chunk": settings.SYNC_MAX_CHUNK_SIZE,
+                "recommended_records_per_chunk": settings.SYNC_RECOMMENDED_CHUNK_SIZE,
+                "max_photo_bytes": MediaService.MAX_UPLOAD_BYTES,
+                "photo_chunk_bytes": 262144,
+                "retry_backoff_seconds": [2, 5, 15, 30, 60],
+                "dedup_keys": [
+                    "batch_uuid",
+                    "client_record_uuid",
+                    "Idempotency-Key",
+                    "client_photo_uuid",
+                ],
+            },
+            request_id=_correlation_id(request),
+        )
+
+
+class SyncBatchCreateAPIView(APIView):
+    """List or process idempotent offline SQLite sync chunks (Section 12 & Appendix A1/A2)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        qs = SyncBatch.objects.all()
+        if not (request.user.is_superuser or request.user.role in ("supervisor", "admin", "superadmin")):
+            qs = qs.filter(surveyor=request.user)
+        items, pagination = _paginate_queryset(request, qs)
+        return api_success(
+            {"results": SyncBatchSerializer(items, many=True).data, "pagination": pagination},
+            request_id=corr_id,
+        )
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        payload_data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        idem_key = request.headers.get("Idempotency-Key")
+        if idem_key and not payload_data.get("batch_uuid"):
+            try:
+                payload_data["batch_uuid"] = str(uuid.UUID(idem_key))
+            except ValueError:
+                pass
+
+        serializer = SyncBatchInputSerializer(data=payload_data)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid sync batch payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+
+        items = serializer.validated_data.get("items", [])
+        if len(items) > settings.SYNC_MAX_CHUNK_SIZE:
+            return api_error(
+                code="CHUNK_SIZE_EXCEEDED",
+                message=(
+                    f"Sync payload contains {len(items)} records, exceeding the max chunk size of "
+                    f"{settings.SYNC_MAX_CHUNK_SIZE}. Split offline SQLite records into smaller chunks."
+                ),
+                http_status=status.HTTP_400_BAD_REQUEST,
+                field_errors={
+                    "items": [f"Maximum {settings.SYNC_MAX_CHUNK_SIZE} records allowed per sync chunk."]
+                },
+                correlation_id=corr_id,
+                extra={"max_chunk_size": settings.SYNC_MAX_CHUNK_SIZE},
+            )
+
+        try:
+            batch, created = SyncService.process_batch(
+                actor=request.user,
+                payload=serializer.validated_data,
+                correlation_id=corr_id,
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="SYNC_CHUNK_VALIDATION_ERROR",
+                message="Sync chunk metadata failed validation.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+
+        return api_success(
+            SyncBatchSerializer(batch).data,
+            http_status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+            request_id=corr_id,
+        )
+
+
+class SyncBatchDetailAPIView(APIView):
+    """Retrieve status and item-level reconciliation results for a sync batch."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request, batch_id):
+        corr_id = _correlation_id(request)
+        qs = SyncBatch.objects.all()
+        if not (request.user.is_superuser or request.user.role in ("supervisor", "admin", "superadmin")):
+            qs = qs.filter(surveyor=request.user)
+        batch = qs.filter(batch_uuid=batch_id).first()
+        if not batch:
+            return api_error(
+                code="NOT_FOUND",
+                message="Sync batch not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        return api_success(SyncBatchSerializer(batch).data, request_id=corr_id)
+
+
+class MediaUploadSessionCreateAPIView(APIView):
+    """Create a media upload session (Section 9.2)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        serializer = MediaUploadSessionCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid media upload session request.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+
+        tree = None
+        tree_id = serializer.validated_data.get("tree_id")
+        if tree_id:
+            tree = TreeObservationService.scoped_queryset_for_user(request.user).filter(id=tree_id).first()
+            if not tree:
+                return api_error(
+                    code="NOT_FOUND",
+                    message="Linked tree observation not found.",
+                    http_status=status.HTTP_404_NOT_FOUND,
+                    correlation_id=corr_id,
+                )
+
+        client_photo_uuid = serializer.validated_data.get("client_photo_uuid")
+        if client_photo_uuid:
+            existing_photo = TreePhoto.objects.filter(
+                client_photo_uuid=client_photo_uuid,
+                uploaded_by=request.user,
+            ).first()
+            if existing_photo:
+                return api_success(
+                    TreePhotoSerializer(existing_photo, context={"request": request}).data,
+                    http_status=status.HTTP_200_OK,
+                    request_id=corr_id,
+                )
+
+        photo = TreePhoto.objects.create(
+            client_photo_uuid=client_photo_uuid,
+            tree=tree,
+            uploaded_by=request.user,
+            original_filename=serializer.validated_data.get("original_filename", ""),
+            capture_time=serializer.validated_data.get("capture_time"),
+        )
+        return api_success(
+            TreePhotoSerializer(photo, context={"request": request}).data,
+            http_status=status.HTTP_201_CREATED,
+            request_id=corr_id,
+        )
+
+
+class MediaUploadContentAPIView(APIView):
+    """Upload image binary/multipart content into an existing upload session."""
+
+    permission_classes = [IsSurveyorOrAbove]
+    parser_classes = [MultiPartParser, FormParser, FileUploadParser, JSONParser]
+
+    def put(self, request, id):
+        corr_id = _correlation_id(request)
+        photo = TreePhoto.objects.filter(id=id, uploaded_by=request.user).first()
+        if not photo:
+            return api_error(
+                code="NOT_FOUND",
+                message="Upload session not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+
+        uploaded_file = request.FILES.get("file")
+        if uploaded_file:
+            raw_bytes = uploaded_file.read()
+            filename = uploaded_file.name
+        else:
+            raw_bytes = request.body
+            filename = photo.original_filename or f"{photo.id}.jpg"
+
+        try:
+            MediaService.store_content(photo, raw_bytes, filename)
+        except DjangoValidationError as exc:
+            return api_error(
+                code="INVALID_MEDIA_FILE",
+                message="Uploaded media failed validation.",
+                field_errors=getattr(exc, "message_dict", {"file": exc.messages}),
+                correlation_id=corr_id,
+            )
+
+        return api_success(
+            TreePhotoSerializer(photo, context={"request": request}).data,
+            request_id=corr_id,
+        )
+
+
+class MediaUploadCompleteAPIView(APIView):
+    """Verify checksum and finalize media upload linked to a tree observation."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def post(self, request, id):
+        corr_id = _correlation_id(request)
+        photo = TreePhoto.objects.filter(id=id, uploaded_by=request.user).first()
+        if not photo:
+            return api_error(
+                code="NOT_FOUND",
+                message="Upload session not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+
+        serializer = MediaUploadCompleteSerializer(data=request.data)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid completion request.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+
+        expected_sha = (serializer.validated_data.get("sha256_checksum") or "").strip().lower()
+        if expected_sha and photo.sha256_checksum.lower() != expected_sha:
+            return api_error(
+                code="CHECKSUM_MISMATCH",
+                message="SHA-256 checksum does not match uploaded file.",
+                http_status=status.HTTP_400_BAD_REQUEST,
+                correlation_id=corr_id,
+            )
+
+        tree_id = serializer.validated_data.get("tree_id")
+        if tree_id:
+            tree = TreeObservationService.scoped_queryset_for_user(request.user).filter(id=tree_id).first()
+            if not tree:
+                return api_error(
+                    code="NOT_FOUND",
+                    message="Tree observation not found.",
+                    http_status=status.HTTP_404_NOT_FOUND,
+                    correlation_id=corr_id,
+                )
+            photo.tree = tree
+
+        photo.upload_status = TreePhoto.UploadStatus.VERIFIED
+        photo.save(update_fields=["tree", "upload_status"])
+
+        return api_success(
+            TreePhotoSerializer(photo, context={"request": request}).data,
+            request_id=corr_id,
+        )
+
+
+class ValidationQueueAPIView(APIView):
+    """Role-scoped validation queue for Supervisors and Super Admins."""
+
+    permission_classes = [IsSupervisorOrSuperAdmin]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        status_filter = request.query_params.get(
+            "approval_status", TreeObservation.ApprovalStatus.PENDING_REVIEW
+        )
+        qs = TreeObservationService.scoped_queryset_for_user(request.user)
+        if status_filter and status_filter.lower() != "all":
+            qs = qs.filter(approval_status=status_filter)
+
+        items, pagination = _paginate_queryset(request, qs)
+        return api_success(
+            {
+                "results": TreeObservationSerializer(items, many=True, context={"request": request}).data,
+                "pagination": pagination,
+            },
+            request_id=corr_id,
+        )
+
+
+class ValidationDecisionAPIView(APIView):
+    """Approve, return for correction, or reject a tree observation (Supervisor / Super Admin)."""
+
+    permission_classes = [IsSupervisorOrSuperAdmin]
+
+    def post(self, request, id):
+        corr_id = _correlation_id(request)
+        tree = TreeObservation.objects.filter(id=id).first()
+        if not tree:
+            return api_error(
+                code="NOT_FOUND",
+                message="Tree observation not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+
+        serializer = ValidationDecisionInputSerializer(data=request.data)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid validation decision payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+
+        try:
+            updated_tree, decision_obj = ValidationService.apply_decision(
+                reviewer=request.user,
+                tree=tree,
+                decision=serializer.validated_data["decision"],
+                reason=serializer.validated_data.get("reason", ""),
+                expected_version=serializer.validated_data.get("version"),
+                correlation_id=corr_id,
+            )
+        except ConflictError as exc:
+            return api_error(
+                code="STALE_RECORD_VERSION",
+                message=exc.message,
+                http_status=status.HTTP_409_CONFLICT,
+                correlation_id=corr_id,
+                extra={"current_server_version": exc.current_version},
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Validation decision requires a reason.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+
+        return api_success(
+            {
+                "tree": TreeObservationSerializer(updated_tree, context={"request": request}).data,
+                "decision_id": str(decision_obj.id),
+            },
+            request_id=corr_id,
+        )
+
+
+class GeographyHierarchyAPIView(APIView):
+    """District / Zone / Ward / Block lookup hierarchy (List & Create)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        areas = AdministrativeArea.objects.select_related("parent", "parent__parent").all()
+        area_type = (request.query_params.get("area_type") or "").strip().upper()
+        if area_type:
+            areas = areas.filter(area_type=area_type)
+        parent_id = (request.query_params.get("parent_id") or "").strip()
+        if parent_id:
+            areas = areas.filter(parent_id=parent_id)
+        q = (request.query_params.get("q") or "").strip()
+        if q:
+            areas = areas.filter(Q(name__icontains=q) | Q(code__icontains=q))
+        return api_success(
+            AdministrativeAreaSerializer(areas, many=True).data,
+            request_id=_correlation_id(request),
+        )
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        if not (request.user.is_superuser or request.user.role in ("supervisor", "admin", "superadmin")):
+            return api_error(
+                code="FORBIDDEN",
+                message="Only Supervisors or Super Admins can create administrative areas.",
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+
+        serializer = AdministrativeAreaWriteSerializer(data=request.data)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid administrative area payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+
+        data = serializer.validated_data
+        if AdministrativeArea.objects.filter(code=data["code"]).exists():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Area code already exists.",
+                field_errors={"code": ["An area with this code already exists."]},
+                correlation_id=corr_id,
+            )
+
+        parent = None
+        if data.get("parent"):
+            parent = AdministrativeArea.objects.filter(id=data["parent"]).first()
+            if not parent:
+                return api_error(
+                    code="VALIDATION_ERROR",
+                    message="Parent area not found.",
+                    field_errors={"parent": ["Invalid parent area UUID."]},
+                    correlation_id=corr_id,
+                )
+
+        with transaction.atomic():
+            area = AdministrativeArea.objects.create(
+                name=data["name"],
+                code=data["code"],
+                area_type=data.get("area_type", AdministrativeArea.AreaType.ZONE),
+                parent=parent,
+                boundary_geojson=data.get("boundary_geojson"),
+            )
+            AuditService.record(
+                actor=request.user,
+                action="AREA_CREATED",
+                entity_type="AdministrativeArea",
+                entity_id=area.id,
+                after_data={"name": area.name, "code": area.code, "area_type": area.area_type},
+                correlation_id=corr_id,
+            )
+        return api_success(
+            AdministrativeAreaSerializer(area).data,
+            http_status=status.HTTP_201_CREATED,
+            request_id=corr_id,
+        )
+
+
+class GeographyHierarchyDetailAPIView(APIView):
+    """Retrieve, update, or delete an AdministrativeArea."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request, id):
+        corr_id = _correlation_id(request)
+        area = AdministrativeArea.objects.filter(id=id).first()
+        if not area:
+            return api_error(
+                code="NOT_FOUND",
+                message="Administrative area not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        return api_success(AdministrativeAreaSerializer(area).data, request_id=corr_id)
+
+    def patch(self, request, id):
+        corr_id = _correlation_id(request)
+        if not (request.user.is_superuser or request.user.role in ("supervisor", "admin", "superadmin")):
+            return api_error(
+                code="FORBIDDEN",
+                message="Only Supervisors or Super Admins can update administrative areas.",
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+        area = AdministrativeArea.objects.filter(id=id).first()
+        if not area:
+            return api_error(
+                code="NOT_FOUND",
+                message="Administrative area not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+
+        serializer = AdministrativeAreaWriteSerializer(data=request.data, partial=True)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid administrative area update.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+
+        data = serializer.validated_data
+        if "code" in data and AdministrativeArea.objects.filter(code=data["code"]).exclude(id=area.id).exists():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Area code already exists.",
+                field_errors={"code": ["Another area already uses this code."]},
+                correlation_id=corr_id,
+            )
+        if "parent" in data and data["parent"] and str(data["parent"]) == str(area.id):
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Area cannot be its own parent.",
+                field_errors={"parent": ["Self-parenting is not allowed."]},
+                correlation_id=corr_id,
+            )
+        for field in ("name", "code", "area_type", "boundary_geojson"):
+            if field in data:
+                setattr(area, field, data[field])
+        if "parent" in data:
+            area.parent = (
+                AdministrativeArea.objects.filter(id=data["parent"]).first()
+                if data["parent"]
+                else None
+            )
+        if "boundary_geojson" in data:
+            area.geometry_version += 1
+
+        with transaction.atomic():
+            area.save()
+            AuditService.record(
+                actor=request.user,
+                action="AREA_UPDATED",
+                entity_type="AdministrativeArea",
+                entity_id=area.id,
+                after_data={"name": area.name, "code": area.code},
+                correlation_id=corr_id,
+            )
+        return api_success(AdministrativeAreaSerializer(area).data, request_id=corr_id)
+
+    def put(self, request, id):
+        return self.patch(request, id)
+
+    def delete(self, request, id):
+        corr_id = _correlation_id(request)
+        if not (request.user.is_superuser or request.user.role in ("admin", "superadmin")):
+            return api_error(
+                code="FORBIDDEN",
+                message="Only Super Admins can delete administrative areas.",
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+        area = AdministrativeArea.objects.filter(id=id).first()
+        if not area:
+            return api_error(
+                code="NOT_FOUND",
+                message="Administrative area not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        with transaction.atomic():
+            AuditService.record(
+                actor=request.user,
+                action="AREA_DELETED",
+                entity_type="AdministrativeArea",
+                entity_id=area.id,
+                before_data={"name": area.name, "code": area.code},
+                correlation_id=corr_id,
+            )
+            area.delete()
+        return api_success({"deleted": True, "id": str(id)}, request_id=corr_id)
+
+
+class GISViewportTreesAPIView(APIView):
+    """Viewport bounding-box tree query capped for map performance (Section 7.3 & 9.2)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        qs = TreeObservationService.scoped_queryset_for_user(request.user)
+
+        bbox_raw = (request.query_params.get("bbox") or "").strip()
+        if bbox_raw:
+            parts = bbox_raw.split(",")
+            if len(parts) != 4:
+                return api_error(
+                    code="INVALID_BBOX",
+                    message="bbox must be min_lon,min_lat,max_lon,max_lat.",
+                    correlation_id=corr_id,
+                )
+            try:
+                min_lon, min_lat, max_lon, max_lat = [float(p) for p in parts]
+            except ValueError:
+                return api_error(
+                    code="INVALID_BBOX",
+                    message="bbox values must be numeric.",
+                    correlation_id=corr_id,
+                )
+            bbox_poly = Polygon.from_bbox((min_lon, min_lat, max_lon, max_lat))
+            bbox_poly.srid = 4326
+            qs = qs.filter(
+                Q(geom__bboverlaps=bbox_poly)
+                | Q(
+                    geom__isnull=True,
+                    longitude__gte=min_lon,
+                    longitude__lte=max_lon,
+                    latitude__gte=min_lat,
+                    latitude__lte=max_lat,
+                )
+            )
+
+        quality_status = (request.query_params.get("quality_status") or "").strip()
+        if quality_status:
+            qs = qs.filter(coordinate_quality_status=quality_status)
+
+        health_status = (request.query_params.get("health_status") or "").strip()
+        if health_status and health_status.lower() != "all":
+            qs = qs.filter(health_status__iexact=health_status)
+
+        capped = qs[:200]
+        features = []
+        for t in capped:
+            first_photo = next(iter(t.photos.all()), None)
+            photo_url = (
+                request.build_absolute_uri(first_photo.file.url)
+                if first_photo and first_photo.file
+                else None
+            )
+            features.append(
+                {
+                    "type": "Feature",
+                    "id": str(t.id),
+                    "geometry": {
+                        "type": "Point",
+                        "coordinates": [float(t.longitude), float(t.latitude)],
+                    },
+                    "properties": {
+                        "tree_tag_id": t.tree_tag_id,
+                        "tree_number": t.tree_number,
+                        "species_display": t.species_display,
+                        "health_status": t.health_status,
+                        "approval_status": t.approval_status,
+                        "height_m": str(t.height_m) if t.height_m is not None else None,
+                        "trunk_girth_cm": str(t.trunk_girth_cm) if t.trunk_girth_cm is not None else None,
+                        "surveyor_username": t.surveyor.username if t.surveyor else None,
+                        "photo_url": photo_url,
+                        "captured_at": t.captured_at.isoformat() if t.captured_at else None,
+                    },
+                }
+            )
+        return api_success(
+            {"type": "FeatureCollection", "count": len(features), "features": features},
+            request_id=corr_id,
+        )
+
+
+class AuditEventListAPIView(APIView):
+    """Query append-only audit events (Supervisor & Super Admin)."""
+
+    permission_classes = [IsSupervisorOrSuperAdmin]
+
+    def get(self, request):
+        qs = AuditEvent.objects.select_related("actor").all()
+        entity_id = request.query_params.get("entity_id")
+        if entity_id:
+            qs = qs.filter(entity_id=entity_id)
+        action = request.query_params.get("action")
+        if action:
+            qs = qs.filter(action=action)
+        items, pagination = _paginate_queryset(request, qs)
+        return api_success(
+            {"results": AuditEventSerializer(items, many=True).data, "pagination": pagination},
+            request_id=_correlation_id(request),
+        )
+
+
+class GISLayerCatalogAPIView(APIView):
+    """Return Section 7.2 GIS layer catalogue and Django-proxied OGC service endpoints."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        return api_success(
+            GeoServerService.get_layer_catalog(request=request),
+            request_id=_correlation_id(request),
+        )
+
+
+class GISBoundariesAPIView(APIView):
+    """Return authorized AdministrativeArea boundaries as GeoJSON FeatureCollection."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        qs = AdministrativeArea.objects.all()
+        area_type = (request.query_params.get("area_type") or "").strip()
+        if area_type:
+            qs = qs.filter(area_type=area_type.upper())
+
+        features = []
+        for area in qs:
+            geometry = area.boundary_geojson
+            if not geometry and area.geom:
+                import json
+
+                geometry = json.loads(area.geom.geojson)
+            features.append(
+                {
+                    "type": "Feature",
+                    "id": str(area.id),
+                    "geometry": geometry,
+                    "properties": {
+                        "name": area.name,
+                        "code": area.code,
+                        "area_type": area.area_type,
+                        "geometry_version": area.geometry_version,
+                    },
+                }
+            )
+        return api_success(
+            {"type": "FeatureCollection", "features": features},
+            request_id=_correlation_id(request),
+        )
+
+
+class GeoServerStatusAPIView(APIView):
+    """Check GeoServer connectivity, workspace, and PostGIS datastore configuration."""
+
+    permission_classes = [IsSupervisorOrSuperAdmin]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        try:
+            info = GeoServerService.check_status()
+            return api_success(info, request_id=corr_id)
+        except GeoServerUnavailableError as exc:
+            return api_error(
+                code="GEOSERVER_UNAVAILABLE",
+                message="GeoServer is not reachable at the configured GEOSERVER_BASE_URL.",
+                http_status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                field_errors={"geoserver": [str(exc)]},
+                retryable=True,
+                correlation_id=corr_id,
+            )
+
+
+class GeoServerPublishAPIView(APIView):
+    """Provision GeoServer workspace, PostGIS datastore (DB FRI), and spatial layers."""
+
+    permission_classes = [IsSuperAdmin]
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        try:
+            result = GeoServerService.ensure_workspace_datastore_and_layers()
+        except GeoServerUnavailableError as exc:
+            return api_error(
+                code="GEOSERVER_UNAVAILABLE",
+                message="Unable to connect to GeoServer REST API.",
+                http_status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                field_errors={"geoserver": [str(exc)]},
+                retryable=True,
+                correlation_id=corr_id,
+            )
+
+        AuditService.record(
+            actor=request.user,
+            action="GEOSERVER_LAYERS_PUBLISHED",
+            entity_type="GeoServerWorkspace",
+            entity_id=result["workspace"],
+            after_data=result,
+            correlation_id=corr_id,
+        )
+        return api_success(result, request_id=corr_id)
+
+
+class GeoServerWMSProxyAPIView(APIView):
+    """Authenticated Django proxy for GeoServer WMS services (Section 7.4)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        params = dict(request.query_params.lists())
+        flat_params = {k: v[-1] for k, v in params.items()}
+        flat_params.setdefault("service", "WMS")
+        flat_params.setdefault("request", "GetCapabilities")
+        try:
+            code, content, content_type = GeoServerService.proxy_ogc_service("wms", flat_params)
+            return HttpResponse(content, status=code, content_type=content_type)
+        except GeoServerUnavailableError as exc:
+            return api_error(
+                code="GEOSERVER_UNAVAILABLE",
+                message="GeoServer WMS service is unreachable.",
+                http_status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                field_errors={"geoserver": [str(exc)]},
+                retryable=True,
+                correlation_id=corr_id,
+            )
+
+
+class GeoServerWFSProxyAPIView(APIView):
+    """Authenticated Django proxy for GeoServer WFS services (Section 7.4)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        params = dict(request.query_params.lists())
+        flat_params = {k: v[-1] for k, v in params.items()}
+        flat_params.setdefault("service", "WFS")
+        flat_params.setdefault("version", "2.0.0")
+        flat_params.setdefault("request", "GetFeature")
+        flat_params.setdefault("outputFormat", "application/json")
+        try:
+            code, content, content_type = GeoServerService.proxy_ogc_service("wfs", flat_params)
+            return HttpResponse(content, status=code, content_type=content_type)
+        except GeoServerUnavailableError as exc:
+            return api_error(
+                code="GEOSERVER_UNAVAILABLE",
+                message="GeoServer WFS service is unreachable.",
+                http_status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                field_errors={"geoserver": [str(exc)]},
+                retryable=True,
+                correlation_id=corr_id,
+            )
+
+
+class GeoServerWCSProxyAPIView(APIView):
+    """Authenticated Django proxy for GeoServer WCS coverage services (BE-021)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        params = dict(request.query_params.lists())
+        flat_params = {k: v[-1] for k, v in params.items()}
+        flat_params.setdefault("service", "WCS")
+        flat_params.setdefault("version", "2.0.1")
+        flat_params.setdefault("request", "GetCapabilities")
+        try:
+            code, content, content_type = GeoServerService.proxy_ogc_service("wcs", flat_params)
+            return HttpResponse(content, status=code, content_type=content_type)
+        except GeoServerUnavailableError as exc:
+            return api_error(
+                code="GEOSERVER_UNAVAILABLE",
+                message="GeoServer WCS service is unreachable.",
+                http_status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                field_errors={"geoserver": [str(exc)]},
+                retryable=True,
+                correlation_id=corr_id,
+            )
+
+
+class GeoServerWMTSProxyAPIView(APIView):
+    """Authenticated Django proxy for GeoServer WMTS tile services (BE-021)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        params = dict(request.query_params.lists())
+        flat_params = {k: v[-1] for k, v in params.items()}
+        flat_params.setdefault("service", "WMTS")
+        flat_params.setdefault("request", "GetCapabilities")
+        try:
+            code, content, content_type = GeoServerService.proxy_ogc_service("gwc/service/wmts", flat_params)
+            return HttpResponse(content, status=code, content_type=content_type)
+        except GeoServerUnavailableError as exc:
+            return api_error(
+                code="GEOSERVER_UNAVAILABLE",
+                message="GeoServer WMTS service is unreachable.",
+                http_status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                field_errors={"geoserver": [str(exc)]},
+                retryable=True,
+                correlation_id=corr_id,
+            )
+
+
+class TreeSpeciesDetailAPIView(APIView):
+    """Retrieve, update, or delete a tree species entry."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def _can_modify(self, user, species: TreeSpecies) -> bool:
+        if user.is_superuser or user.role in ("supervisor", "admin", "superadmin"):
+            return True
+        return species.is_custom and species.created_by_id == user.id
+
+    def get(self, request, id):
+        corr_id = _correlation_id(request)
+        species = TreeSpecies.objects.filter(id=id).first()
+        if not species:
+            return api_error(
+                code="NOT_FOUND",
+                message="Tree species not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        return api_success(TreeSpeciesSerializer(species).data, request_id=corr_id)
+
+    def patch(self, request, id):
+        corr_id = _correlation_id(request)
+        species = TreeSpecies.objects.filter(id=id).first()
+        if not species:
+            return api_error(
+                code="NOT_FOUND",
+                message="Tree species not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        if not self._can_modify(request.user, species):
+            return api_error(
+                code="FORBIDDEN",
+                message="You do not have permission to edit this species.",
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+
+        serializer = TreeSpeciesUpdateSerializer(data=request.data, partial=True)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid species update payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+        for field, value in serializer.validated_data.items():
+            setattr(species, field, value.strip() if isinstance(value, str) else value)
+        with transaction.atomic():
+            species.save()
+            AuditService.record(
+                actor=request.user,
+                action="SPECIES_UPDATED",
+                entity_type="TreeSpecies",
+                entity_id=species.id,
+                after_data={"hindi_name_hinglish": species.hindi_name_hinglish, "scientific_name": species.scientific_name},
+                correlation_id=corr_id,
+            )
+        return api_success(TreeSpeciesSerializer(species).data, request_id=corr_id)
+
+    def put(self, request, id):
+        return self.patch(request, id)
+
+    def delete(self, request, id):
+        corr_id = _correlation_id(request)
+        species = TreeSpecies.objects.filter(id=id).first()
+        if not species:
+            return api_error(
+                code="NOT_FOUND",
+                message="Tree species not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        if not self._can_modify(request.user, species):
+            return api_error(
+                code="FORBIDDEN",
+                message="You do not have permission to delete this species.",
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+        with transaction.atomic():
+            AuditService.record(
+                actor=request.user,
+                action="SPECIES_DELETED",
+                entity_type="TreeSpecies",
+                entity_id=species.id,
+                before_data={"hindi_name_hinglish": species.hindi_name_hinglish},
+                correlation_id=corr_id,
+            )
+            species.delete()
+        return api_success({"deleted": True, "id": id}, request_id=corr_id)
+
+
+class SurveySessionDetailAPIView(APIView):
+    """Retrieve, update, or delete a SurveySession."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def _get_session(self, request, id):
+        qs = SurveySession.objects.select_related("surveyor").all()
+        if not (request.user.is_superuser or request.user.role in ("supervisor", "admin", "superadmin")):
+            qs = qs.filter(surveyor=request.user)
+        return qs.filter(id=id).first()
+
+    def get(self, request, id):
+        corr_id = _correlation_id(request)
+        session = self._get_session(request, id)
+        if not session:
+            return api_error(
+                code="NOT_FOUND",
+                message="Survey session not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        return api_success(SurveySessionSerializer(session).data, request_id=corr_id)
+
+    def patch(self, request, id):
+        corr_id = _correlation_id(request)
+        session = self._get_session(request, id)
+        if not session:
+            return api_error(
+                code="NOT_FOUND",
+                message="Survey session not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        serializer = SurveySessionUpdateSerializer(data=request.data, partial=True)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid survey session update.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+        data = serializer.validated_data
+        for field in ("survey_type", "offline_area_name", "status"):
+            if field in data:
+                setattr(session, field, data[field])
+        if data.get("status") == SurveySession.Status.SUBMITTED and not session.submitted_at:
+            session.submitted_at = timezone.now()
+        session.save()
+        return api_success(SurveySessionSerializer(session).data, request_id=corr_id)
+
+    def put(self, request, id):
+        return self.patch(request, id)
+
+    def delete(self, request, id):
+        corr_id = _correlation_id(request)
+        session = self._get_session(request, id)
+        if not session:
+            return api_error(
+                code="NOT_FOUND",
+                message="Survey session not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        session.delete()
+        return api_success({"deleted": True, "id": str(id)}, request_id=corr_id)
+
+
+class AssignmentAssigneeListAPIView(APIView):
+    """Return role-scoped valid assignees: Supervisors for Super Admin, Team Surveyors for Supervisor."""
+
+    permission_classes = [IsSupervisorOrSuperAdmin]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        is_admin = bool(request.user.is_superuser or request.user.role == User.Role.ADMIN)
+        if is_admin:
+            qs = User.objects.filter(role=User.Role.SUPERVISOR, is_active=True).order_by("username")
+            target_role = User.Role.SUPERVISOR
+        else:
+            qs = User.objects.filter(
+                role=User.Role.SURVEYOR, supervisor=request.user, is_active=True
+            ).order_by("username")
+            target_role = User.Role.SURVEYOR
+
+        results = [
+            {
+                "id": u.id,
+                "username": u.username,
+                "email": u.email,
+                "mobile_number": u.mobile_number,
+                "role": u.role,
+                "supervisor_id": u.supervisor_id,
+            }
+            for u in qs
+        ]
+        return api_success(
+            {
+                "actor_role": "admin" if is_admin else "supervisor",
+                "target_role": target_role,
+                "results": results,
+            },
+            request_id=corr_id,
+        )
+
+
+class SurveyAssignmentListCreateAPIView(APIView):
+    """List scoped survey assignments or create a new assignment (Supervisor / Super Admin)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        qs = SurveyAssignmentService.scoped_queryset_for_user(request.user)
+        status_filter = request.query_params.get("status")
+        if status_filter:
+            qs = qs.filter(status=status_filter.upper())
+        items, pagination = _paginate_queryset(request, qs)
+        return api_success(
+            {"results": SurveyAssignmentSerializer(items, many=True).data, "pagination": pagination},
+            request_id=corr_id,
+        )
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        if not (request.user.is_superuser or request.user.role in ("supervisor", "admin", "superadmin")):
+            return api_error(
+                code="FORBIDDEN",
+                message="Only Supervisors or Super Admins can create survey assignments.",
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+        serializer = SurveyAssignmentWriteSerializer(data=request.data)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid assignment payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+        try:
+            assignment = SurveyAssignmentService.create_assignment(
+                actor=request.user, data=serializer.validated_data, correlation_id=corr_id
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Assignment validation failed.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+        return api_success(
+            SurveyAssignmentSerializer(assignment).data,
+            http_status=status.HTTP_201_CREATED,
+            request_id=corr_id,
+        )
+
+
+class SurveyAssignmentDetailAPIView(APIView):
+    """Retrieve, update, or delete a SurveyAssignment."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request, id):
+        corr_id = _correlation_id(request)
+        assignment = SurveyAssignmentService.scoped_queryset_for_user(request.user).filter(id=id).first()
+        if not assignment:
+            return api_error(
+                code="NOT_FOUND",
+                message="Survey assignment not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        return api_success(SurveyAssignmentSerializer(assignment).data, request_id=corr_id)
+
+    def patch(self, request, id):
+        corr_id = _correlation_id(request)
+        if not (request.user.is_superuser or request.user.role in ("supervisor", "admin", "superadmin")):
+            return api_error(
+                code="FORBIDDEN",
+                message="Only Supervisors or Super Admins can update assignments.",
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+        assignment = SurveyAssignment.objects.filter(id=id).first()
+        if not assignment:
+            return api_error(
+                code="NOT_FOUND",
+                message="Survey assignment not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        serializer = SurveyAssignmentWriteSerializer(data=request.data, partial=True)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid assignment update payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+        try:
+            updated = SurveyAssignmentService.update_assignment(
+                actor=request.user, assignment=assignment, data=serializer.validated_data, correlation_id=corr_id
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Assignment update failed.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+        return api_success(SurveyAssignmentSerializer(updated).data, request_id=corr_id)
+
+    def put(self, request, id):
+        return self.patch(request, id)
+
+    def delete(self, request, id):
+        corr_id = _correlation_id(request)
+        if not (request.user.is_superuser or request.user.role in ("supervisor", "admin", "superadmin")):
+            return api_error(
+                code="FORBIDDEN",
+                message="Only Supervisors or Super Admins can delete assignments.",
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+        assignment = SurveyAssignment.objects.filter(id=id).first()
+        if not assignment:
+            return api_error(
+                code="NOT_FOUND",
+                message="Survey assignment not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        result = SurveyAssignmentService.delete_assignment(
+            actor=request.user, assignment=assignment, correlation_id=corr_id
+        )
+        return api_success(result, request_id=corr_id)
+
+
+class MediaUploadDetailAPIView(APIView):
+    """Retrieve or delete a TreePhoto upload session and its stored file."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def _get_photo(self, request, id):
+        qs = TreePhoto.objects.all()
+        if not (request.user.is_superuser or request.user.role in ("supervisor", "admin", "superadmin")):
+            qs = qs.filter(uploaded_by=request.user)
+        return qs.filter(id=id).first()
+
+    def get(self, request, id):
+        corr_id = _correlation_id(request)
+        photo = self._get_photo(request, id)
+        if not photo:
+            return api_error(
+                code="NOT_FOUND",
+                message="Photo upload not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        return api_success(TreePhotoSerializer(photo, context={"request": request}).data, request_id=corr_id)
+
+    def delete(self, request, id):
+        corr_id = _correlation_id(request)
+        photo = self._get_photo(request, id)
+        if not photo:
+            return api_error(
+                code="NOT_FOUND",
+                message="Photo upload not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        if photo.file:
+            photo.file.delete(save=False)
+        photo.delete()
+        return api_success({"deleted": True, "id": str(id)}, request_id=corr_id)
+
+
+class AdminUserListCreateAPIView(APIView):
+    """List platform users (Supervisor/Super Admin) or create a user (Super Admin)."""
+
+    permission_classes = [IsSupervisorOrSuperAdmin]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        qs = User.objects.all().order_by("id")
+        role = request.query_params.get("role")
+        if role:
+            qs = qs.filter(role=role)
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(
+                Q(username__icontains=search)
+                | Q(email__icontains=search)
+                | Q(mobile_number__icontains=search)
+            )
+        items, pagination = _paginate_queryset(request, qs)
+        return api_success(
+            {"results": AdminUserSerializer(items, many=True).data, "pagination": pagination},
+            request_id=corr_id,
+        )
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        if not (request.user.is_superuser or request.user.role in ("admin", "superadmin")):
+            return api_error(
+                code="FORBIDDEN",
+                message="Only Super Admins can create users via admin API.",
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+        serializer = AdminUserCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid user payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+        user = AdminUserService.create_user(
+            actor=request.user, data=serializer.validated_data, correlation_id=corr_id
+        )
+        return api_success(
+            AdminUserSerializer(user).data,
+            http_status=status.HTTP_201_CREATED,
+            request_id=corr_id,
+        )
+
+
+class AdminUserDetailAPIView(APIView):
+    """Retrieve, update, or deactivate a user (Super Admin)."""
+
+    permission_classes = [IsSuperAdmin]
+
+    def get(self, request, id):
+        corr_id = _correlation_id(request)
+        target = User.objects.filter(id=id).first()
+        if not target:
+            return api_error(
+                code="NOT_FOUND",
+                message="User not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        return api_success(AdminUserSerializer(target).data, request_id=corr_id)
+
+    def patch(self, request, id):
+        corr_id = _correlation_id(request)
+        target = User.objects.filter(id=id).first()
+        if not target:
+            return api_error(
+                code="NOT_FOUND",
+                message="User not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        serializer = AdminUserUpdateSerializer(data=request.data, partial=True)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid user update payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+        try:
+            updated = AdminUserService.update_user(
+                actor=request.user, target_user=target, data=serializer.validated_data, correlation_id=corr_id
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="User update failed.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+        return api_success(AdminUserSerializer(updated).data, request_id=corr_id)
+
+    def put(self, request, id):
+        return self.patch(request, id)
+
+    def delete(self, request, id):
+        corr_id = _correlation_id(request)
+        target = User.objects.filter(id=id).first()
+        if not target:
+            return api_error(
+                code="NOT_FOUND",
+                message="User not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        reason = request.data.get("reason", "") if isinstance(request.data, dict) else ""
+        try:
+            result = AdminUserService.deactivate_user(
+                actor=request.user, target_user=target, reason=reason, correlation_id=corr_id
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="User deactivation failed.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+        return api_success(result, request_id=corr_id)
+
+
+class TilePackageListCreateAPIView(APIView):
+    """List offline map tile packages or cut tiles for a selected coverage area."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        qs = OfflineMapPackage.objects.select_related("area", "area__parent", "area__parent__parent").all()
+        area_id = (request.query_params.get("area_id") or "").strip()
+        if area_id:
+            qs = qs.filter(area_id=area_id)
+        items, pagination = _paginate_queryset(request, qs)
+        return api_success(
+            {"results": OfflineMapPackageSerializer(items, many=True).data, "pagination": pagination},
+            request_id=corr_id,
+        )
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        serializer = TileCutRequestSerializer(data=request.data)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid tile cut request.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+
+        data = serializer.validated_data
+        area = None
+        if data.get("area_id"):
+            area = AdministrativeArea.objects.filter(id=data["area_id"]).first()
+            if not area:
+                return api_error(
+                    code="NOT_FOUND",
+                    message="Selected administrative area not found.",
+                    http_status=status.HTTP_404_NOT_FOUND,
+                    correlation_id=corr_id,
+                )
+
+        assignment = None
+        if data.get("assignment_id"):
+            assignment = SurveyAssignment.objects.filter(id=data["assignment_id"]).first()
+            if not assignment:
+                return api_error(
+                    code="NOT_FOUND",
+                    message="Selected survey assignment not found.",
+                    http_status=status.HTTP_404_NOT_FOUND,
+                    correlation_id=corr_id,
+                )
+
+        try:
+            pkg = TileCutterService.cut_tiles(
+                actor=request.user,
+                area=area,
+                min_zoom=data["min_zoom"],
+                max_zoom=data["max_zoom"],
+                tile_format=data["tile_format"],
+                layer_set=data.get("layer_set"),
+                bbox_override=data.get("bbox"),
+                polygons_geojson=data.get("polygons_geojson"),
+                package_name=data.get("package_name", ""),
+                assignment=assignment,
+                correlation_id=corr_id,
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="TILE_CUT_ERROR",
+                message="Unable to cut tiles for the selected area.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+
+        return api_success(
+            OfflineMapPackageSerializer(pkg).data,
+            http_status=status.HTTP_201_CREATED,
+            request_id=corr_id,
+        )
+
+
+class RasterTileListUploadAPIView(APIView):
+    """Upload a GeoTIFF/TIFF directly and return its georeferenced bounds and PNG preview."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        qs = UploadedRasterTile.objects.select_related("uploaded_by").all()
+        serializer = UploadedRasterTileSerializer(qs, many=True, context={"request": request})
+        return api_success({"results": serializer.data}, request_id=corr_id)
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        if not (
+            request.user.is_superuser
+            or request.user.role in ("supervisor", "admin", "superadmin")
+        ):
+            return api_error(
+                code="FORBIDDEN",
+                message="Only Admins and Supervisors can upload TIFF files.",
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+
+        uploaded_file = request.FILES.get("file") or request.FILES.get("tiff_file")
+        if not uploaded_file:
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Please attach a .tif or .tiff file in 'file'.",
+                field_errors={"file": ["A GeoTIFF/TIFF file is required."]},
+                correlation_id=corr_id,
+            )
+        fname = (uploaded_file.name or "").lower()
+        if not (fname.endswith(".tif") or fname.endswith(".tiff")):
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Only .tif or .tiff raster files are supported.",
+                field_errors={"file": ["Only .tif / .tiff files are allowed."]},
+                correlation_id=corr_id,
+            )
+
+        title = (request.data.get("title") or "").strip() or os.path.splitext(uploaded_file.name)[0]
+        raster_obj = UploadedRasterTile.objects.create(
+            title=title[:180],
+            tiff_file=uploaded_file,
+            uploaded_by=request.user,
+        )
+        try:
+            RasterTileService.process_uploaded_tiff(raster_obj)
+        except Exception as exc:
+            logger.exception("Failed to parse GeoTIFF %s", raster_obj.id)
+            raster_obj.delete()
+            return api_error(
+                code="RASTER_PARSE_ERROR",
+                message=f"Could not read TIFF raster: {exc}",
+                correlation_id=corr_id,
+            )
+
+        return api_success(
+            UploadedRasterTileSerializer(raster_obj, context={"request": request}).data,
+            http_status=status.HTTP_201_CREATED,
+            request_id=corr_id,
+        )
+
+
+class RasterTileDetailAPIView(APIView):
+    """Retrieve or delete an uploaded GeoTIFF/TIFF tile."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def delete(self, request, id):
+        corr_id = _correlation_id(request)
+        raster_obj = UploadedRasterTile.objects.filter(id=id).first()
+        if not raster_obj:
+            return api_error(
+                code="NOT_FOUND",
+                message="Uploaded TIFF raster not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        raster_obj.delete()
+        return api_success({"deleted": True, "id": str(id)}, request_id=corr_id)
+
+
+class TilePackageDetailAPIView(APIView):
+    """Retrieve or delete a cut offline tile package."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request, id):
+        corr_id = _correlation_id(request)
+        pkg = OfflineMapPackage.objects.select_related("area").filter(id=id).first()
+        if not pkg:
+            return api_error(
+                code="NOT_FOUND",
+                message="Tile package not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        return api_success(OfflineMapPackageSerializer(pkg).data, request_id=corr_id)
+
+    def delete(self, request, id):
+        corr_id = _correlation_id(request)
+        pkg = OfflineMapPackage.objects.filter(id=id).first()
+        if not pkg:
+            return api_error(
+                code="NOT_FOUND",
+                message="Tile package not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        if not (request.user.is_superuser or request.user.role in ("supervisor", "admin", "superadmin")) and pkg.created_by_id != request.user.id:
+            return api_error(
+                code="FORBIDDEN",
+                message="You do not have permission to delete this tile package.",
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+        pkg.delete()
+        return api_success({"deleted": True, "id": str(id)}, request_id=corr_id)
+
+
+class TilePackageDownloadAPIView(APIView):
+    """Download cut tile package as signed JSON manifest or SQLite MBTiles container."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request, id):
+        corr_id = _correlation_id(request)
+        pkg = OfflineMapPackage.objects.select_related("area").filter(id=id).first()
+        if not pkg:
+            return api_error(
+                code="NOT_FOUND",
+                message="Tile package not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+
+        dl_format = (
+            request.query_params.get("type")
+            or request.query_params.get("download_type")
+            or "json"
+        ).lower()
+        if dl_format == "mbtiles":
+            raw = TileCutterService.build_mbtiles_bytes(pkg)
+            resp = HttpResponse(raw, content_type="application/vnd.sqlite3")
+            resp["Content-Disposition"] = f'attachment; filename="{pkg.area.code}_z{pkg.min_zoom}-{pkg.max_zoom}.mbtiles"'
+            return resp
+
+        resp = HttpResponse(
+            json.dumps(pkg.tile_manifest, indent=2),
+            content_type="application/json",
+        )
+        resp["Content-Disposition"] = f'attachment; filename="{pkg.area.code}_manifest.json"'
+        return resp
+
+
+class AssignmentDownloadManifestAPIView(APIView):
+    """Generate offline preload manifest + tile cut for an assignment (Section 9.2)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def post(self, request, id):
+        corr_id = _correlation_id(request)
+        assignment = SurveyAssignmentService.scoped_queryset_for_user(request.user).filter(id=id).first()
+        if not assignment:
+            return api_error(
+                code="NOT_FOUND",
+                message="Survey assignment not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        if not assignment.area:
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Assignment does not have an administrative area linked.",
+                correlation_id=corr_id,
+            )
+
+        min_zoom = int(request.data.get("min_zoom", 12))
+        max_zoom = int(request.data.get("max_zoom", 16))
+        try:
+            pkg = TileCutterService.cut_tiles(
+                actor=request.user,
+                area=assignment.area,
+                min_zoom=min_zoom,
+                max_zoom=max_zoom,
+                assignment=assignment,
+                correlation_id=corr_id,
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="TILE_CUT_ERROR",
+                message="Unable to generate assignment tile package.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+
+        return api_success(
+            {
+                "assignment": SurveyAssignmentSerializer(assignment).data,
+                "tile_package": OfflineMapPackageSerializer(pkg).data,
+                "species_count": TreeSpecies.objects.count(),
+                "form_schema_version": "tree-form-1.0",
+            },
+            http_status=status.HTTP_201_CREATED,
+            request_id=corr_id,
+        )
+
+
+def tile_cutter_page(request):
+    """Render the All-India State -> District -> Block & Tile Cutter UI."""
+    return render(request, "myapp/tile_cutter.html")
+
+
+def gis_map_page(request):
+    """Render the Live GIS Tree Map & Layer Explorer UI."""
+    return render(request, "myapp/gis_map.html")
+
+
+def assignments_page(request):
+    """Render the Survey Assignments & Manifest Generator UI."""
+    return render(request, "myapp/assignments.html")
+
+
+def validation_page(request):
+    """Render the Supervisor Validation & Approval Queue UI."""
+    return render(request, "myapp/validation.html")
+
+
+def sync_monitor_page(request):
+    """Render the Offline SQLite Sync Policy & Batch Monitor UI."""
+    return render(request, "myapp/sync_monitor.html")
+
+
+def admin_portal_page(request):
+    """Render the Species Catalog, User Management & Audit Trail UI."""
+    return render(request, "myapp/admin_portal.html")
+
+
+def team_hierarchy_page(request):
+    """Render Role-Based Hierarchy Drilldown (Admin -> Supervisors -> Surveyors -> Surveys)."""
+    return render(request, "myapp/team_hierarchy.html")
+
+
+def profile_page(request):
+    """Render dedicated Profile Details & Change Password page."""
+    return render(request, "myapp/profile.html")
+
+
+def _annotated_supervisors_qs():
+    return (
+        User.objects.filter(role=User.Role.SUPERVISOR)
+        .annotate(
+            surveyor_count=Count("team_surveyors", distinct=True),
+            survey_count=Count("team_surveyors__tree_observations", distinct=True),
+        )
+        .order_by("id")
+    )
+
+
+def _annotated_surveyors_qs():
+    return (
+        User.objects.select_related("supervisor")
+        .filter(role=User.Role.SURVEYOR)
+        .annotate(
+            survey_count=Count("tree_observations", distinct=True),
+            approved_count=Count(
+                "tree_observations",
+                filter=Q(tree_observations__approval_status=TreeObservation.ApprovalStatus.APPROVED),
+                distinct=True,
+            ),
+            pending_count=Count(
+                "tree_observations",
+                filter=Q(tree_observations__approval_status=TreeObservation.ApprovalStatus.PENDING_REVIEW),
+                distinct=True,
+            ),
+        )
+        .order_by("id")
+    )
+
+
+class HierarchySupervisorListCreateAPIView(APIView):
+    """Super Admin API to list all Supervisors (with counts) or create a new Supervisor."""
+
+    permission_classes = [IsSuperAdmin]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        qs = _annotated_supervisors_qs()
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(
+                Q(username__icontains=search)
+                | Q(email__icontains=search)
+                | Q(mobile_number__icontains=search)
+            )
+        items, pagination = _paginate_queryset(request, qs)
+        return api_success(
+            {
+                "role_scope": "admin",
+                "results": SupervisorNodeSerializer(items, many=True).data,
+                "pagination": pagination,
+            },
+            request_id=corr_id,
+        )
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        payload = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        payload["role"] = User.Role.SUPERVISOR
+        payload.pop("supervisor_id", None)
+
+        serializer = AdminUserCreateSerializer(data=payload)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid supervisor payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+
+        user = AdminUserService.create_user(
+            actor=request.user, data=serializer.validated_data, correlation_id=corr_id
+        )
+        annotated = _annotated_supervisors_qs().get(pk=user.pk)
+        return api_success(
+            SupervisorNodeSerializer(annotated).data,
+            http_status=status.HTTP_201_CREATED,
+            request_id=corr_id,
+        )
+
+
+class HierarchySupervisorDetailAPIView(APIView):
+    """Super Admin API to view, edit, or delete a Supervisor."""
+
+    permission_classes = [IsSuperAdmin]
+
+    def _get_supervisor(self, id):
+        return _annotated_supervisors_qs().filter(id=id).first()
+
+    def get(self, request, id):
+        corr_id = _correlation_id(request)
+        sup = self._get_supervisor(id)
+        if not sup:
+            return api_error(
+                code="NOT_FOUND",
+                message="Supervisor not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        return api_success(SupervisorNodeSerializer(sup).data, request_id=corr_id)
+
+    def patch(self, request, id):
+        corr_id = _correlation_id(request)
+        sup = self._get_supervisor(id)
+        if not sup:
+            return api_error(
+                code="NOT_FOUND",
+                message="Supervisor not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        payload = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        payload.pop("role", None)
+        payload.pop("supervisor_id", None)
+        serializer = AdminUserUpdateSerializer(data=payload, partial=True)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid supervisor update payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+        try:
+            updated = AdminUserService.update_user(
+                actor=request.user,
+                target_user=sup,
+                data=serializer.validated_data,
+                correlation_id=corr_id,
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Supervisor update failed.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+        refetched = self._get_supervisor(updated.id)
+        return api_success(SupervisorNodeSerializer(refetched).data, request_id=corr_id)
+
+    def put(self, request, id):
+        return self.patch(request, id)
+
+    def delete(self, request, id):
+        corr_id = _correlation_id(request)
+        sup = self._get_supervisor(id)
+        if not sup:
+            return api_error(
+                code="NOT_FOUND",
+                message="Supervisor not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        if sup.pk == request.user.pk:
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="You cannot delete your own account.",
+                correlation_id=corr_id,
+            )
+
+        soft = str(request.query_params.get("soft", "")).lower() == "true"
+        if soft:
+            result = AdminUserService.deactivate_user(
+                actor=request.user, target_user=sup, correlation_id=corr_id
+            )
+            return api_success(result, request_id=corr_id)
+
+        sup_id = sup.id
+        before = {"email": sup.email, "username": sup.username, "role": sup.role}
+        with transaction.atomic():
+            AuditService.record(
+                actor=request.user,
+                action="SUPERVISOR_DELETED",
+                entity_type="CustomUser",
+                entity_id=sup_id,
+                before_data=before,
+                correlation_id=corr_id,
+            )
+            sup.delete()
+        return api_success({"deleted": True, "id": sup_id}, request_id=corr_id)
+
+
+class HierarchySurveyorListCreateAPIView(APIView):
+    """List Surveyors under a Supervisor (Super Admin or scoped Supervisor) and add Surveyors."""
+
+    permission_classes = [IsSupervisorOrSuperAdmin]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        is_admin = request.user.is_superuser or request.user.role == User.Role.ADMIN
+        qs = _annotated_surveyors_qs()
+
+        sup_param = (request.query_params.get("supervisor_id") or "").strip()
+        if is_admin:
+            if sup_param:
+                qs = qs.filter(supervisor_id=sup_param)
+        else:
+            if sup_param and str(request.user.id) != str(sup_param):
+                return api_error(
+                    code="FORBIDDEN",
+                    message="Supervisors can only view surveyors assigned under them.",
+                    http_status=status.HTTP_403_FORBIDDEN,
+                    correlation_id=corr_id,
+                )
+            qs = qs.filter(supervisor=request.user)
+
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(
+                Q(username__icontains=search)
+                | Q(email__icontains=search)
+                | Q(mobile_number__icontains=search)
+            )
+        items, pagination = _paginate_queryset(request, qs)
+        return api_success(
+            {
+                "role_scope": "admin" if is_admin else "supervisor",
+                "supervisor_id": None if is_admin and not sup_param else int(sup_param or request.user.id),
+                "results": SurveyorNodeSerializer(items, many=True).data,
+                "pagination": pagination,
+            },
+            request_id=corr_id,
+        )
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        is_admin = request.user.is_superuser or request.user.role == User.Role.ADMIN
+        payload = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        payload["role"] = User.Role.SURVEYOR
+        if not is_admin:
+            payload["supervisor_id"] = request.user.id
+
+        serializer = AdminUserCreateSerializer(data=payload)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid surveyor payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+        try:
+            user = AdminUserService.create_user(
+                actor=request.user, data=serializer.validated_data, correlation_id=corr_id
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Surveyor creation failed.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+        annotated = _annotated_surveyors_qs().get(pk=user.pk)
+        return api_success(
+            SurveyorNodeSerializer(annotated).data,
+            http_status=status.HTTP_201_CREATED,
+            request_id=corr_id,
+        )
+
+
+class HierarchySurveyorDetailAPIView(APIView):
+    """Retrieve, edit, or delete a Surveyor within the caller's hierarchy scope."""
+
+    permission_classes = [IsSupervisorOrSuperAdmin]
+
+    def _get_surveyor(self, request, id):
+        is_admin = request.user.is_superuser or request.user.role == User.Role.ADMIN
+        qs = _annotated_surveyors_qs()
+        if not is_admin:
+            qs = qs.filter(supervisor=request.user)
+        return qs.filter(id=id).first()
+
+    def get(self, request, id):
+        corr_id = _correlation_id(request)
+        surveyor = self._get_surveyor(request, id)
+        if not surveyor:
+            return api_error(
+                code="NOT_FOUND",
+                message="Surveyor not found in your hierarchy scope.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        return api_success(SurveyorNodeSerializer(surveyor).data, request_id=corr_id)
+
+    def patch(self, request, id):
+        corr_id = _correlation_id(request)
+        surveyor = self._get_surveyor(request, id)
+        if not surveyor:
+            return api_error(
+                code="NOT_FOUND",
+                message="Surveyor not found in your hierarchy scope.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        is_admin = request.user.is_superuser or request.user.role == User.Role.ADMIN
+        payload = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        payload.pop("role", None)
+        if not is_admin:
+            payload.pop("supervisor_id", None)
+
+        serializer = AdminUserUpdateSerializer(data=payload, partial=True)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid surveyor update payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+        try:
+            updated = AdminUserService.update_user(
+                actor=request.user,
+                target_user=surveyor,
+                data=serializer.validated_data,
+                correlation_id=corr_id,
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Surveyor update failed.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+        return api_success(
+            SurveyorNodeSerializer(_annotated_surveyors_qs().get(pk=updated.pk)).data,
+            request_id=corr_id,
+        )
+
+    def put(self, request, id):
+        return self.patch(request, id)
+
+    def delete(self, request, id):
+        corr_id = _correlation_id(request)
+        surveyor = self._get_surveyor(request, id)
+        if not surveyor:
+            return api_error(
+                code="NOT_FOUND",
+                message="Surveyor not found in your hierarchy scope.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        srv_id = surveyor.id
+        with transaction.atomic():
+            AuditService.record(
+                actor=request.user,
+                action="SURVEYOR_DELETED",
+                entity_type="CustomUser",
+                entity_id=srv_id,
+                before_data={"email": surveyor.email, "username": surveyor.username},
+                correlation_id=corr_id,
+            )
+            surveyor.delete()
+        return api_success({"deleted": True, "id": srv_id}, request_id=corr_id)
+
+
+class HierarchySurveyListAPIView(APIView):
+    """Role-scoped surveys list:
+    - Super Admin: all surveys or filtered by ?supervisor_id / ?surveyor_id
+    - Supervisor: only surveys submitted by surveyors under this supervisor
+    - Surveyor: only surveys submitted by request.user
+    """
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    @staticmethod
+    def _scoped_qs(request):
+        user = request.user
+        base_qs = (
+            TreeObservation.objects.select_related(
+                "species", "surveyor", "surveyor__supervisor", "survey_session", "administrative_area"
+            )
+            .prefetch_related("photos", "validation_decisions")
+            .all()
+        )
+        is_admin = user.is_superuser or user.role == User.Role.ADMIN
+        is_supervisor = user.role == User.Role.SUPERVISOR and not is_admin
+
+        if is_admin:
+            return base_qs, "admin"
+        if is_supervisor:
+            return base_qs.filter(surveyor__supervisor=user), "supervisor"
+        return base_qs.filter(surveyor=user), "surveyor"
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        qs, role_scope = self._scoped_qs(request)
+
+        surveyor_param = (request.query_params.get("surveyor_id") or "").strip()
+        supervisor_param = (request.query_params.get("supervisor_id") or "").strip()
+
+        if role_scope == "surveyor":
+            if surveyor_param and str(request.user.id) != str(surveyor_param):
+                return api_error(
+                    code="FORBIDDEN",
+                    message="Surveyors can only view their own submitted surveys.",
+                    http_status=status.HTTP_403_FORBIDDEN,
+                    correlation_id=corr_id,
+                )
+        elif role_scope == "supervisor":
+            if supervisor_param and str(request.user.id) != str(supervisor_param):
+                return api_error(
+                    code="FORBIDDEN",
+                    message="Supervisors can only view surveys under their own team.",
+                    http_status=status.HTTP_403_FORBIDDEN,
+                    correlation_id=corr_id,
+                )
+            if surveyor_param:
+                if not User.objects.filter(id=surveyor_param, supervisor=request.user).exists():
+                    return api_error(
+                        code="FORBIDDEN",
+                        message="Selected surveyor is not assigned under you.",
+                        http_status=status.HTTP_403_FORBIDDEN,
+                        correlation_id=corr_id,
+                    )
+                qs = qs.filter(surveyor_id=surveyor_param)
+        else:
+            if supervisor_param:
+                qs = qs.filter(surveyor__supervisor_id=supervisor_param)
+            if surveyor_param:
+                qs = qs.filter(surveyor_id=surveyor_param)
+
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(
+                Q(tree_tag_id__icontains=search)
+                | Q(tree_number__icontains=search)
+                | Q(survey_code__icontains=search)
+                | Q(species__hindi_name_hinglish__icontains=search)
+                | Q(offline_area_name__icontains=search)
+            )
+        health_status = (request.query_params.get("health_status") or "").strip()
+        if health_status:
+            qs = qs.filter(health_status=health_status)
+        approval_status = (request.query_params.get("approval_status") or "").strip()
+        if approval_status:
+            qs = qs.filter(approval_status=approval_status)
+
+        items, pagination = _paginate_queryset(request, qs)
+        return api_success(
+            {
+                "role_scope": role_scope,
+                "results": TreeObservationSerializer(items, many=True, context={"request": request}).data,
+                "pagination": pagination,
+            },
+            request_id=corr_id,
+        )
+
+
+class HierarchySurveyDetailAPIView(APIView):
+    """Retrieve complete survey details strictly respecting the 3-tier role hierarchy."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request, id):
+        corr_id = _correlation_id(request)
+        qs, role_scope = HierarchySurveyListAPIView._scoped_qs(request)
+        tree = qs.filter(id=id).first()
+        if not tree:
+            return api_error(
+                code="NOT_FOUND",
+                message="Survey observation not found in your hierarchy scope.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        return api_success(
+            {
+                "role_scope": role_scope,
+                "survey": TreeObservationSerializer(tree, context={"request": request}).data,
+            },
+            request_id=corr_id,
+        )
+
+
+class DashboardAnalyticsAPIView(APIView):
+    """Role-scoped analytics summary for Admin, Supervisor, and Surveyor dashboards."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        user = request.user
+        is_admin = user.is_superuser or user.role == User.Role.ADMIN
+        is_supervisor = user.role == User.Role.SUPERVISOR and not is_admin
+
+        if is_admin:
+            role_scope = "admin"
+            tree_qs = TreeObservation.objects.all()
+            total_supervisors = User.objects.filter(role=User.Role.SUPERVISOR).count()
+            total_surveyors = User.objects.filter(role=User.Role.SURVEYOR).count()
+        elif is_supervisor:
+            role_scope = "supervisor"
+            tree_qs = TreeObservation.objects.filter(surveyor__supervisor=user)
+            total_supervisors = 1
+            total_surveyors = User.objects.filter(role=User.Role.SURVEYOR, supervisor=user).count()
+        else:
+            role_scope = "surveyor"
+            tree_qs = TreeObservation.objects.filter(surveyor=user)
+            total_supervisors = 1 if user.supervisor_id else 0
+            total_surveyors = 1
+
+        today = timezone.localdate()
+        health_breakdown = {
+            h: tree_qs.filter(health_status=h).count()
+            for h, _ in TreeObservation.HealthStatus.choices
+        }
+        approval_breakdown = {
+            a: tree_qs.filter(approval_status=a).count()
+            for a, _ in TreeObservation.ApprovalStatus.choices
+        }
+        survey_type_breakdown = {
+            st: tree_qs.filter(survey_type=st).count()
+            for st, _ in SurveySession.SurveyType.choices
+        }
+
+        daily_trend = []
+        for offset in range(6, -1, -1):
+            day = today - timedelta(days=offset)
+            daily_trend.append(
+                {
+                    "date": day.isoformat(),
+                    "label": day.strftime("%d %b"),
+                    "count": tree_qs.filter(captured_at__date=day).count(),
+                }
+            )
+
+        top_species_rows = (
+            tree_qs.filter(species__isnull=False)
+            .values("species__hindi_name_hinglish", "species__scientific_name")
+            .annotate(count=Count("id"))
+            .order_by("-count")[:6]
+        )
+        top_species = [
+            {
+                "name": f"{r['species__hindi_name_hinglish']} ({r['species__scientific_name']})",
+                "count": r["count"],
+            }
+            for r in top_species_rows
+        ]
+
+        top_supervisors = []
+        my_surveyors = []
+        my_supervisor = None
+
+        if is_admin:
+            sup_rows = _annotated_supervisors_qs()[:6]
+            top_supervisors = SupervisorNodeSerializer(sup_rows, many=True).data
+        elif is_supervisor:
+            srv_rows = _annotated_surveyors_qs().filter(supervisor=user)
+            my_surveyors = SurveyorNodeSerializer(srv_rows, many=True).data
+        elif user.supervisor:
+            my_supervisor = {
+                "id": user.supervisor.id,
+                "username": user.supervisor.username,
+                "email": user.supervisor.email,
+                "mobile_number": user.supervisor.mobile_number,
+                "first_name": user.supervisor.first_name,
+                "last_name": user.supervisor.last_name,
+            }
+
+        recent_trees = TreeObservationSerializer(
+            tree_qs.select_related("species", "surveyor").order_by("-captured_at", "-created_at")[:6],
+            many=True,
+            context={"request": request},
+        ).data
+
+        return api_success(
+            {
+                "role_scope": role_scope,
+                "totals": {
+                    "total_trees": tree_qs.count(),
+                    "today_trees": tree_qs.filter(captured_at__date=today).count(),
+                    "total_supervisors": total_supervisors,
+                    "total_surveyors": total_surveyors,
+                    "total_areas": AdministrativeArea.objects.count(),
+                    "total_species": TreeSpecies.objects.count(),
+                    "total_assignments": SurveyAssignment.objects.count()
+                    if is_admin
+                    else SurveyAssignment.objects.filter(assigned_to=user).count(),
+                    "pending_review": approval_breakdown.get(TreeObservation.ApprovalStatus.PENDING_REVIEW, 0),
+                    "approved_trees": approval_breakdown.get(TreeObservation.ApprovalStatus.APPROVED, 0),
+                    "needs_correction": approval_breakdown.get(TreeObservation.ApprovalStatus.NEEDS_CORRECTION, 0),
+                },
+                "health_breakdown": health_breakdown,
+                "approval_breakdown": approval_breakdown,
+                "survey_type_breakdown": survey_type_breakdown,
+                "daily_trend": daily_trend,
+                "top_species": top_species,
+                "top_supervisors": top_supervisors,
+                "my_surveyors": my_surveyors,
+                "my_supervisor": my_supervisor,
+                "recent_trees": recent_trees,
+            },
+            request_id=corr_id,
+        )
+
+
+class SupervisorDashboardAPIView(APIView):
+    """Dedicated Supervisor Dashboard API: team surveyors, team tree counts, health & trend."""
+
+    permission_classes = [IsSupervisorOrSuperAdmin]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        target_sup = request.user
+        sup_id_param = (request.query_params.get("supervisor_id") or "").strip()
+        if sup_id_param and (request.user.is_superuser or request.user.role == User.Role.ADMIN):
+            found = User.objects.filter(id=sup_id_param, role=User.Role.SUPERVISOR).first()
+            if not found:
+                return api_error(
+                    code="NOT_FOUND",
+                    message="Supervisor not found.",
+                    http_status=status.HTTP_404_NOT_FOUND,
+                    correlation_id=corr_id,
+                )
+            target_sup = found
+
+        today = timezone.localdate()
+        surveyors_qs = _annotated_surveyors_qs().filter(supervisor=target_sup)
+        tree_qs = TreeObservation.objects.filter(surveyor__supervisor=target_sup)
+
+        health_breakdown = {
+            h: tree_qs.filter(health_status=h).count()
+            for h, _ in TreeObservation.HealthStatus.choices
+        }
+        approval_breakdown = {
+            a: tree_qs.filter(approval_status=a).count()
+            for a, _ in TreeObservation.ApprovalStatus.choices
+        }
+        daily_trend = [
+            {
+                "date": (today - timedelta(days=offset)).isoformat(),
+                "label": (today - timedelta(days=offset)).strftime("%d %b"),
+                "count": tree_qs.filter(captured_at__date=(today - timedelta(days=offset))).count(),
+            }
+            for offset in range(6, -1, -1)
+        ]
+
+        return api_success(
+            {
+                "supervisor": {
+                    "id": target_sup.id,
+                    "username": target_sup.username,
+                    "email": target_sup.email,
+                    "mobile_number": target_sup.mobile_number,
+                },
+                "totals": {
+                    "total_trees": tree_qs.count(),
+                    "today_trees": tree_qs.filter(captured_at__date=today).count(),
+                    "total_surveyors": surveyors_qs.count(),
+                    "pending_review": approval_breakdown.get(TreeObservation.ApprovalStatus.PENDING_REVIEW, 0),
+                    "approved_trees": approval_breakdown.get(TreeObservation.ApprovalStatus.APPROVED, 0),
+                },
+                "my_surveyors": SurveyorNodeSerializer(surveyors_qs, many=True).data,
+                "health_breakdown": health_breakdown,
+                "approval_breakdown": approval_breakdown,
+                "daily_trend": daily_trend,
+                "recent_trees": TreeObservationSerializer(
+                    tree_qs.select_related("species", "surveyor").order_by("-captured_at", "-created_at")[:6],
+                    many=True,
+                    context={"request": request},
+                ).data,
+            },
+            request_id=corr_id,
+        )
+
+
+class TrackingPingCreateAPIView(APIView):
+    """Record single or batched live GPS pings for the authenticated Surveyor (BE-008 / BE-016)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        raw_pings = request.data.get("pings") if isinstance(request.data, dict) and "pings" in request.data else [request.data]
+        serializer = SurveyorLocationPingSerializer(data=raw_pings, many=True)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid tracking ping payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+
+        created_logs = []
+        for item in serializer.validated_data:
+            assignment = None
+            if item.get("assignment_id"):
+                assignment = SurveyAssignment.objects.filter(id=item["assignment_id"]).first()
+            log = SurveyorLocationLog.objects.create(
+                surveyor=request.user,
+                assignment=assignment,
+                latitude=item["latitude"],
+                longitude=item["longitude"],
+                accuracy_m=item.get("accuracy_m"),
+                speed_mps=item.get("speed_mps"),
+                heading_deg=item.get("heading_deg"),
+                battery_pct=item.get("battery_pct"),
+                is_online=item.get("is_online", True),
+                recorded_at=item.get("recorded_at") or timezone.now(),
+            )
+            created_logs.append(log)
+
+        return api_success(
+            {
+                "count": len(created_logs),
+                "results": SurveyorLocationLogSerializer(created_logs, many=True).data,
+            },
+            http_status=status.HTTP_201_CREATED,
+            request_id=corr_id,
+        )
+
+
+class LiveTrackingLatestAPIView(APIView):
+    """Return latest live GPS location per Surveyor (Admin: all, Supervisor: team, Surveyor: self)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        user = request.user
+        is_admin = bool(user.is_superuser or user.role in (User.Role.ADMIN, "superadmin"))
+        is_supervisor = bool(not is_admin and user.role == User.Role.SUPERVISOR)
+
+        qs = SurveyorLocationLog.objects.select_related("surveyor", "assignment").order_by(
+            "surveyor_id", "-recorded_at"
+        )
+        if is_supervisor:
+            qs = qs.filter(Q(surveyor__supervisor=user) | Q(surveyor=user))
+        elif not is_admin:
+            qs = qs.filter(surveyor=user)
+
+        latest_by_surveyor = {}
+        for log in qs:
+            if log.surveyor_id not in latest_by_surveyor:
+                latest_by_surveyor[log.surveyor_id] = log
+
+        results = SurveyorLocationLogSerializer(latest_by_surveyor.values(), many=True).data
+        return api_success({"count": len(results), "results": results}, request_id=corr_id)
+
+
+class TrackingHistoryAPIView(APIView):
+    """Return time-ordered GPS breadcrumb history for a Surveyor (BE-008 / BE-016)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        user = request.user
+        is_admin = bool(user.is_superuser or user.role in (User.Role.ADMIN, "superadmin"))
+        is_supervisor = bool(not is_admin and user.role == User.Role.SUPERVISOR)
+
+        qs = SurveyorLocationLog.objects.select_related("surveyor", "assignment").order_by("recorded_at")
+        surveyor_id = request.query_params.get("surveyor_id")
+        if is_admin:
+            if surveyor_id:
+                qs = qs.filter(surveyor_id=surveyor_id)
+        elif is_supervisor:
+            qs = qs.filter(Q(surveyor__supervisor=user) | Q(surveyor=user))
+            if surveyor_id:
+                qs = qs.filter(surveyor_id=surveyor_id)
+        else:
+            qs = qs.filter(surveyor=user)
+
+        try:
+            hours = max(1, min(168, int(request.query_params.get("hours", 24))))
+        except (TypeError, ValueError):
+            hours = 24
+        cutoff = timezone.now() - timedelta(hours=hours)
+        qs = qs.filter(recorded_at__gte=cutoff)[:500]
+        results = SurveyorLocationLogSerializer(qs, many=True).data
+        return api_success({"hours": hours, "count": len(results), "results": results}, request_id=corr_id)
+
+
+class HealthCheckAPIView(APIView):
+    """System, PostgreSQL & PostGIS health/performance check endpoint (BE-041)."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        import time
+        from django.db import connection
+
+        t0 = time.monotonic()
+        postgis_version = None
+        db_ok = False
+        try:
+            with connection.cursor() as cur:
+                cur.execute("SELECT PostGIS_Version();")
+                row = cur.fetchone()
+                postgis_version = row[0] if row else None
+                db_ok = True
+        except Exception:
+            db_ok = False
+        latency_ms = round((time.monotonic() - t0) * 1000.0, 2)
+        return api_success(
+            {
+                "status": "healthy" if db_ok else "degraded",
+                "database": "PostgreSQL",
+                "postgis_version": postgis_version,
+                "db_latency_ms": latency_ms,
+                "counts": {
+                    "users": User.objects.count(),
+                    "trees": TreeObservation.objects.count(),
+                    "areas": AdministrativeArea.objects.count(),
+                    "rasters": UploadedRasterTile.objects.count(),
+                    "tracking_logs": SurveyorLocationLog.objects.count(),
+                },
+            },
+            request_id=_correlation_id(request),
+        )
+
+
+class SurveyorDashboardAPIView(APIView):
+    """Dedicated Surveyor Dashboard API: own tree counts, reporting supervisor, and recent surveys."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        user = request.user
+        today = timezone.localdate()
+        tree_qs = TreeObservation.objects.filter(surveyor=user)
+
+        health_breakdown = {
+            h: tree_qs.filter(health_status=h).count()
+            for h, _ in TreeObservation.HealthStatus.choices
+        }
+        approval_breakdown = {
+            a: tree_qs.filter(approval_status=a).count()
+            for a, _ in TreeObservation.ApprovalStatus.choices
+        }
+        daily_trend = [
+            {
+                "date": (today - timedelta(days=offset)).isoformat(),
+                "label": (today - timedelta(days=offset)).strftime("%d %b"),
+                "count": tree_qs.filter(captured_at__date=(today - timedelta(days=offset))).count(),
+            }
+            for offset in range(6, -1, -1)
+        ]
+
+        my_supervisor = None
+        if user.supervisor:
+            my_supervisor = {
+                "id": user.supervisor.id,
+                "username": user.supervisor.username,
+                "email": user.supervisor.email,
+                "mobile_number": user.supervisor.mobile_number,
+                "first_name": user.supervisor.first_name,
+                "last_name": user.supervisor.last_name,
+            }
+
+        return api_success(
+            {
+                "surveyor": {
+                    "id": user.id,
+                    "username": user.username,
+                    "email": user.email,
+                    "mobile_number": user.mobile_number,
+                    "role": user.role,
+                },
+                "my_supervisor": my_supervisor,
+                "totals": {
+                    "total_trees": tree_qs.count(),
+                    "today_trees": tree_qs.filter(captured_at__date=today).count(),
+                    "pending_review": approval_breakdown.get(TreeObservation.ApprovalStatus.PENDING_REVIEW, 0),
+                    "approved_trees": approval_breakdown.get(TreeObservation.ApprovalStatus.APPROVED, 0),
+                    "needs_correction": approval_breakdown.get(TreeObservation.ApprovalStatus.NEEDS_CORRECTION, 0),
+                },
+                "health_breakdown": health_breakdown,
+                "approval_breakdown": approval_breakdown,
+                "daily_trend": daily_trend,
+                "recent_trees": TreeObservationSerializer(
+                    tree_qs.select_related("species", "surveyor").order_by("-captured_at", "-created_at")[:6],
+                    many=True,
+                    context={"request": request},
+                ).data,
+            },
+            request_id=corr_id,
+        )
+
+
+class TrackingPingCreateAPIView(APIView):
+    """Record single or batched live GPS pings for the authenticated Surveyor (BE-008 / BE-016)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def post(self, request):
+        corr_id = _correlation_id(request)
+        raw_pings = request.data.get("pings") if isinstance(request.data, dict) and "pings" in request.data else [request.data]
+        serializer = SurveyorLocationPingSerializer(data=raw_pings, many=True)
+        if not serializer.is_valid():
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid tracking ping payload.",
+                field_errors=serializer.errors,
+                correlation_id=corr_id,
+            )
+
+        created_logs = []
+        for item in serializer.validated_data:
+            assignment = None
+            if item.get("assignment_id"):
+                assignment = SurveyAssignment.objects.filter(id=item["assignment_id"]).first()
+            log = SurveyorLocationLog.objects.create(
+                surveyor=request.user,
+                assignment=assignment,
+                latitude=item["latitude"],
+                longitude=item["longitude"],
+                accuracy_m=item.get("accuracy_m"),
+                speed_mps=item.get("speed_mps"),
+                heading_deg=item.get("heading_deg"),
+                battery_pct=item.get("battery_pct"),
+                is_online=item.get("is_online", True),
+                recorded_at=item.get("recorded_at") or timezone.now(),
+            )
+            created_logs.append(log)
+
+        return api_success(
+            {
+                "count": len(created_logs),
+                "results": SurveyorLocationLogSerializer(created_logs, many=True).data,
+            },
+            http_status=status.HTTP_201_CREATED,
+            request_id=corr_id,
+        )
+
+
+class LiveTrackingLatestAPIView(APIView):
+    """Return latest live GPS location per Surveyor (Admin: all, Supervisor: team, Surveyor: self)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        user = request.user
+        is_admin = bool(user.is_superuser or user.role in (User.Role.ADMIN, "superadmin"))
+        is_supervisor = bool(not is_admin and user.role == User.Role.SUPERVISOR)
+
+        qs = SurveyorLocationLog.objects.select_related("surveyor", "assignment").order_by(
+            "surveyor_id", "-recorded_at"
+        )
+        if is_supervisor:
+            qs = qs.filter(Q(surveyor__supervisor=user) | Q(surveyor=user))
+        elif not is_admin:
+            qs = qs.filter(surveyor=user)
+
+        latest_by_surveyor = {}
+        for log in qs:
+            if log.surveyor_id not in latest_by_surveyor:
+                latest_by_surveyor[log.surveyor_id] = log
+
+        results = SurveyorLocationLogSerializer(latest_by_surveyor.values(), many=True).data
+        return api_success({"count": len(results), "results": results}, request_id=corr_id)
+
+
+class TrackingHistoryAPIView(APIView):
+    """Return time-ordered GPS breadcrumb history for a Surveyor (BE-008 / BE-016)."""
+
+    permission_classes = [IsSurveyorOrAbove]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        user = request.user
+        is_admin = bool(user.is_superuser or user.role in (User.Role.ADMIN, "superadmin"))
+        is_supervisor = bool(not is_admin and user.role == User.Role.SUPERVISOR)
+
+        qs = SurveyorLocationLog.objects.select_related("surveyor", "assignment").order_by("recorded_at")
+        surveyor_id = request.query_params.get("surveyor_id")
+        if is_admin:
+            if surveyor_id:
+                qs = qs.filter(surveyor_id=surveyor_id)
+        elif is_supervisor:
+            qs = qs.filter(Q(surveyor__supervisor=user) | Q(surveyor=user))
+            if surveyor_id:
+                qs = qs.filter(surveyor_id=surveyor_id)
+        else:
+            qs = qs.filter(surveyor=user)
+
+        try:
+            hours = max(1, min(168, int(request.query_params.get("hours", 24))))
+        except (TypeError, ValueError):
+            hours = 24
+        cutoff = timezone.now() - timedelta(hours=hours)
+        qs = qs.filter(recorded_at__gte=cutoff)[:500]
+        results = SurveyorLocationLogSerializer(qs, many=True).data
+        return api_success({"hours": hours, "count": len(results), "results": results}, request_id=corr_id)
+
+
+class HealthCheckAPIView(APIView):
+    """System, PostgreSQL & PostGIS health/performance check endpoint (BE-041)."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        import time
+        from django.db import connection
+
+        t0 = time.monotonic()
+        postgis_version = None
+        db_ok = False
+        try:
+            with connection.cursor() as cur:
+                cur.execute("SELECT PostGIS_Version();")
+                row = cur.fetchone()
+                postgis_version = row[0] if row else None
+                db_ok = True
+        except Exception:
+            db_ok = False
+        latency_ms = round((time.monotonic() - t0) * 1000.0, 2)
+        return api_success(
+            {
+                "status": "healthy" if db_ok else "degraded",
+                "database": "PostgreSQL",
+                "postgis_version": postgis_version,
+                "db_latency_ms": latency_ms,
+                "counts": {
+                    "users": User.objects.count(),
+                    "trees": TreeObservation.objects.count(),
+                    "areas": AdministrativeArea.objects.count(),
+                    "rasters": UploadedRasterTile.objects.count(),
+                    "tracking_logs": SurveyorLocationLog.objects.count(),
+                },
+            },
+            request_id=_correlation_id(request),
+        )

@@ -1,0 +1,802 @@
+{% extends "myapp/base.html" %}
+{% block title %}My Surveys | FRI Tree Census{% endblock %}
+
+{% block extra_styles %}
+<style>
+  .surveys-shell {
+    width: 100%;
+    max-width: 100%;
+    display: grid;
+    gap: 16px;
+  }
+
+  .top-nav {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+  }
+
+  .top-nav-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 13px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-muted);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .back-btn:hover {
+    text-decoration: none;
+    background: #e9f2ec;
+  }
+
+  .online-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: #dcfce7;
+    color: #15803d;
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+
+  .summary-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+  }
+
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px 16px;
+  }
+
+  .stat-label {
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  .stat-val {
+    font-size: 22px;
+    font-weight: 700;
+    margin-top: 4px;
+    color: var(--primary);
+  }
+
+  .controls-bar {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px 18px;
+    display: grid;
+    gap: 12px;
+  }
+
+  .search-row {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+
+  .search-row input {
+    flex: 1;
+    padding: 11px 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    font-size: 14px;
+    background: var(--surface-muted);
+    outline: none;
+  }
+
+  .search-row input:focus {
+    border-color: var(--primary);
+    background: #ffffff;
+  }
+
+  .filter-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .pill-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .pill-btn {
+    padding: 7px 16px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: #ffffff;
+    color: var(--text-muted);
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .pill-btn.active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #ffffff;
+  }
+
+  .surveyor-table-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px 18px;
+  }
+
+  .surveyor-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+    margin-top: 10px;
+  }
+
+  .surveyor-table th,
+  .surveyor-table td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .survey-cards {
+    display: grid;
+    gap: 14px;
+  }
+
+  .tree-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 18px 20px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+    display: grid;
+    gap: 12px;
+  }
+
+  .card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .tag-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .tag-badge {
+    padding: 5px 10px;
+    border-radius: 8px;
+    background: #dcfce7;
+    color: #166534;
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+
+  .tree-num {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+
+  .status-badges {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .sync-badge {
+    padding: 5px 10px;
+    border-radius: 8px;
+    background: #dcfce7;
+    color: #15803d;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+  }
+
+  .approval-badge {
+    padding: 5px 10px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    background: #e2e8f0;
+    color: #334155;
+  }
+  .approval-badge.APPROVED { background: #dcfce7; color: #166534; }
+  .approval-badge.NEEDS_CORRECTION { background: #fef9c3; color: #854d0e; }
+  .approval-badge.REJECTED { background: #fee2e2; color: #991b1b; }
+
+  .species-heading {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+  }
+
+  .common-sub {
+    margin: 3px 0 0;
+    font-size: 13.5px;
+    color: var(--text-muted);
+  }
+
+  .metrics-row {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    flex-wrap: wrap;
+    font-size: 14px;
+  }
+
+  .metric-block span.lbl {
+    display: block;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .metric-block strong {
+    font-size: 15px;
+  }
+
+  .health-pill {
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  .health-pill.Healthy { background: #dcfce7; color: #15803d; }
+  .health-pill.Moderate { background: #fef9c3; color: #854d0e; }
+  .health-pill.Poor { background: #ffedd5; color: #9a3412; }
+  .health-pill.Dead { background: #fee2e2; color: #991b1b; }
+
+  .meta-line {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  .map-btn {
+    width: 100%;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid #bbf7d0;
+    background: #ffffff;
+    color: var(--primary);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .map-btn:hover {
+    background: #f0fdf4;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 1000;
+  }
+
+  .modal-card {
+    width: 100%;
+    max-width: 560px;
+    max-height: 88vh;
+    overflow-y: auto;
+    background: var(--surface);
+    border-radius: 18px;
+    padding: 22px;
+    display: grid;
+    gap: 14px;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+  }
+
+  @media (max-width: 700px) {
+    .summary-strip {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+{% include "myapp/_workspace_start.html" with active_nav="my_surveys" %}
+<div class="surveys-shell">
+  <nav class="top-nav">
+    <div class="top-nav-left">
+      <h1 id="pageHeading" style="margin: 0; font-size: 20px;">My Surveys</h1>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <span class="online-pill">&#128246; Online</span>
+      <button type="button" id="refreshBtn" class="back-btn">&#8635; Refresh</button>
+      <a href="{% url 'ui-new-survey' %}" data-surveyor-only="true" class="btn-primary" style="width: auto; margin-top: 0; padding: 8px 14px; font-size: 13.5px;">+ New Survey</a>
+    </div>
+  </nav>
+
+  <section class="summary-strip">
+    <div class="stat-card">
+      <div id="statTotalLabel" class="stat-label">My Total Surveys</div>
+      <div id="statTotal" class="stat-val">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Today's Surveys</div>
+      <div id="statToday" class="stat-val">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Healthy Trees</div>
+      <div id="statHealthy" class="stat-val">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Approved</div>
+      <div id="statApproved" class="stat-val">0</div>
+    </div>
+  </section>
+
+  <!-- Supervisor / Super Admin: per-user survey counts ("kis user ne kitne survey kiye") -->
+  <section id="surveyorCountsCard" class="surveyor-table-card hidden">
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+      <strong id="surveyorCountsHeading" style="font-size: 15px;">Surveyor Activity (User-wise Survey Counts)</strong>
+      <label style="font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; cursor: pointer;">
+        <input type="checkbox" id="showAllUsersToggle" />
+        <span id="showAllUsersLabel">Show All Surveyors' Records</span>
+      </label>
+    </div>
+    <table class="surveyor-table">
+      <thead>
+        <tr>
+          <th>Surveyor</th>
+          <th>Role</th>
+          <th>Total Surveys</th>
+          <th>Healthy</th>
+          <th>Approved</th>
+        </tr>
+      </thead>
+      <tbody id="surveyorCountsBody"></tbody>
+    </table>
+  </section>
+
+  <section class="controls-bar">
+    <div class="search-row" style="display:flex;gap:10px;flex-wrap:wrap;">
+      <input id="searchInput" type="text" placeholder="Search species, Tree ID or Number..." style="flex:1;min-width:200px;" />
+      <select id="surveyorFilterSelect" class="hidden" style="min-width:200px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:13.5px;background:#fff;">
+        <option value="">All My Team Surveyors</option>
+      </select>
+    </div>
+    <div class="filter-pills">
+      <div class="pill-group" id="healthFilterGroup">
+        <button type="button" class="pill-btn active" data-health="All">All</button>
+        <button type="button" class="pill-btn" data-health="Healthy">Healthy</button>
+        <button type="button" class="pill-btn" data-health="Moderate">Moderate</button>
+        <button type="button" class="pill-btn" data-health="Poor">Poor</button>
+        <button type="button" class="pill-btn" data-health="Dead">Dead</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="surveysAlert" class="alert" role="alert"></div>
+  <div id="surveyCardsContainer" class="survey-cards"></div>
+</div>
+
+<!-- Location / Tree Detail & Validation Modal -->
+<div id="detailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+      <h3 id="modalTitle" style="margin: 0;">Tree Location &amp; Details</h3>
+      <button type="button" id="closeDetailModalBtn" style="border:none;background:transparent;font-size:22px;cursor:pointer;">&times;</button>
+    </div>
+    <div id="modalBody" style="display: grid; gap: 10px; font-size: 14px;"></div>
+    <div id="modalEditBox" style="border-top: 1px solid var(--border); padding-top: 12px; display: grid; gap: 10px;">
+      <strong style="font-size: 14px;">Update Observation (PATCH)</strong>
+      <div class="field-row-2">
+        <div class="field">
+          <label for="editHeightInput">Height (m)</label>
+          <input id="editHeightInput" type="number" step="0.1" min="0" />
+        </div>
+        <div class="field">
+          <label for="editGirthInput">Trunk Girth (cm)</label>
+          <input id="editGirthInput" type="number" step="0.1" min="0" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="editHealthSelect">Health Status</label>
+        <select id="editHealthSelect">
+          <option value="Healthy">Healthy</option>
+          <option value="Moderate">Moderate</option>
+          <option value="Poor">Poor</option>
+          <option value="Dead">Dead</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="editRemarksInput">Remarks</label>
+        <input id="editRemarksInput" type="text" placeholder="Updated remarks..." />
+      </div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button type="button" id="saveEditBtn" class="btn-primary" style="width:auto;margin:0;">Save Changes</button>
+        <button type="button" id="deleteRecordBtn" class="btn-secondary" style="color:#b91c1c;border-color:#fecaca;">Delete Record</button>
+      </div>
+    </div>
+    <div id="modalValidationBox" class="hidden" style="border-top: 1px solid var(--border); padding-top: 12px; display: grid; gap: 10px;">
+      <strong style="font-size: 14px;">Supervisor / Admin Validation</strong>
+      <input id="validationReasonInput" type="text" placeholder="Reason (required for Return / Reject)" style="padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px;" />
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button type="button" class="btn-primary" style="width:auto;margin:0;" data-decision="APPROVE">Approve</button>
+        <button type="button" class="btn-secondary" data-decision="RETURN_FOR_CORRECTION">Return for Correction</button>
+        <button type="button" class="btn-secondary" style="color:#b91c1c;border-color:#fecaca;" data-decision="REJECT">Reject</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% include "myapp/_workspace_end.html" %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  (function () {
+    const loginUrl = "{% url 'ui-login' %}";
+    if (!getAccessToken()) {
+      window.location.replace(loginUrl);
+      return;
+    }
+
+    let currentHealth = "All";
+    let currentTreeModal = null;
+    const cachedUser = JSON.parse(localStorage.getItem(AUTH_STORAGE_KEYS.user) || "{}");
+    const isSuperAdmin = Boolean(cachedUser.is_superuser || cachedUser.role === "admin" || cachedUser.role === "superadmin");
+    const isSupervisor = Boolean(!isSuperAdmin && cachedUser.role === "supervisor");
+    const isSupervisorOrAdmin = isSuperAdmin || isSupervisor;
+
+    if (isSupervisor) {
+      document.getElementById("pageHeading").textContent = "Team Surveys (Under Me)";
+      document.getElementById("statTotalLabel").textContent = "Team Total Surveys";
+      document.getElementById("surveyorCountsHeading").textContent = "My Team Surveyors Activity";
+      document.getElementById("showAllUsersLabel").textContent = "Show All My Team Surveyors' Surveys";
+      document.getElementById("showAllUsersToggle").checked = true;
+      document.getElementById("surveyorFilterSelect").classList.remove("hidden");
+    } else if (isSuperAdmin) {
+      document.getElementById("pageHeading").textContent = "All Platform Surveys";
+      document.getElementById("statTotalLabel").textContent = "Platform Total Surveys";
+      document.getElementById("showAllUsersToggle").checked = true;
+      document.getElementById("surveyorFilterSelect").classList.remove("hidden");
+      document.getElementById("surveyorFilterSelect").options[0].textContent = "All Surveyors";
+    }
+
+    async function refreshAccessToken() {
+      const refresh = getRefreshToken();
+      if (!refresh) return false;
+      const res = await fetch("/api/auth/token/refresh/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data.access) localStorage.setItem(AUTH_STORAGE_KEYS.access, data.access);
+      if (data.refresh) localStorage.setItem(AUTH_STORAGE_KEYS.refresh, data.refresh);
+      return true;
+    }
+
+    async function authFetch(url, options = {}) {
+      const headers = {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+        Authorization: `Bearer ${getAccessToken()}`,
+      };
+      let res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        const ok = await refreshAccessToken();
+        if (!ok) {
+          clearAuthSession();
+          window.location.replace(loginUrl);
+          return null;
+        }
+        headers.Authorization = `Bearer ${getAccessToken()}`;
+        res = await fetch(url, { ...options, headers });
+      }
+      return res;
+    }
+
+    async function loadSummary() {
+      const res = await authFetch("/api/v1/surveys/my-summary/");
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const d = json.data;
+      document.getElementById("statTotal").textContent = d.total_surveys;
+      document.getElementById("statToday").textContent = d.today_surveys;
+      document.getElementById("statHealthy").textContent = (d.health_breakdown && d.health_breakdown.Healthy) || 0;
+      document.getElementById("statApproved").textContent = (d.approval_breakdown && d.approval_breakdown.APPROVED) || 0;
+
+      if (d.surveyor_counts && isSupervisorOrAdmin) {
+        document.getElementById("surveyorCountsCard").classList.remove("hidden");
+        const tbody = document.getElementById("surveyorCountsBody");
+        const sel = document.getElementById("surveyorFilterSelect");
+        const prevSel = sel ? sel.value : "";
+        if (sel) {
+          sel.innerHTML = `<option value="">${isSupervisor ? "All My Team Surveyors" : "All Surveyors"}</option>` +
+            d.surveyor_counts
+              .map((row) => `<option value="${row.surveyor_id}">${row.surveyor__username} (${row.total_surveys})</option>`)
+              .join("");
+          sel.value = prevSel;
+        }
+        if (!d.surveyor_counts.length) {
+          tbody.innerHTML = `<tr><td colspan="5" style="color:#64748b;text-align:center;padding:14px;">No team surveys recorded yet under your supervision.</td></tr>`;
+        } else {
+          tbody.innerHTML = d.surveyor_counts
+            .map(
+              (row) => `
+                <tr>
+                  <td><strong>${row.surveyor__username}</strong><br><span style="font-size:12px;color:#64748b;">${row.surveyor__email}</span></td>
+                  <td>${row.surveyor__role}</td>
+                  <td><strong>${row.total_surveys}</strong></td>
+                  <td>${row.healthy_count}</td>
+                  <td>${row.approved_count}</td>
+                </tr>
+              `
+            )
+            .join("");
+        }
+      }
+    }
+
+    async function loadSurveys() {
+      const search = document.getElementById("searchInput").value.trim();
+      const showAllUsers = isSupervisorOrAdmin && document.getElementById("showAllUsersToggle").checked;
+      const surveyorFilter = isSupervisorOrAdmin ? document.getElementById("surveyorFilterSelect").value : "";
+      const params = new URLSearchParams();
+      if (!showAllUsers) params.set("mine", "true");
+      if (surveyorFilter) params.set("surveyor_id", surveyorFilter);
+      if (search) params.set("search", search);
+      if (currentHealth !== "All") params.set("health_status", currentHealth);
+
+      const res = await authFetch(`/api/v1/trees/?${params.toString()}`);
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const list = (json.data && json.data.results) || [];
+      renderSurveyCards(list);
+    }
+
+    function renderSurveyCards(trees) {
+      const container = document.getElementById("surveyCardsContainer");
+      if (!trees.length) {
+        container.innerHTML = `
+          <div class="tree-card" style="text-align:center;color:#64748b;padding:34px;">
+            No surveys found matching your filter. Click <strong>+ New Survey</strong> to record a tree!
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = "";
+      trees.forEach((t) => {
+        const card = document.createElement("article");
+        card.className = "tree-card";
+        const capturedText = (t.captured_at || "").replace("T", " ").slice(0, 19);
+        card.innerHTML = `
+          <div class="card-top">
+            <div class="tag-group">
+              <span class="tag-badge">${t.tree_tag_id}</span>
+              <span class="tree-num">#${t.tree_number}</span>
+            </div>
+            <div class="status-badges">
+              <span class="sync-badge">${t.sync_status === "SERVER_RECEIVED" ? "SERVER SYNCED" : t.sync_status}</span>
+              <span class="approval-badge ${t.approval_status}">${t.approval_status}</span>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr auto;gap:16px;align-items:center;">
+            <div style="display:grid;gap:10px;min-width:0;">
+              <div>
+                <h3 class="species-heading">${t.species_display}</h3>
+                <p class="common-sub">Common Name: ${t.common_name_display} • ${t.survey_type.replaceAll("_", " ")} • Surveyor: <strong>${t.surveyor_username || "-"}</strong></p>
+              </div>
+              <div class="metrics-row">
+                <div class="metric-block">
+                  <span class="lbl">Height</span>
+                  <strong>${t.height_m || "-"} m</strong>
+                </div>
+                <div class="metric-block">
+                  <span class="lbl">Girth</span>
+                  <strong>${t.trunk_girth_cm || "-"} cm</strong>
+                </div>
+                <span class="health-pill ${t.health_status}">${t.health_status}</span>
+              </div>
+              <div class="meta-line">
+                <span>&#128337; ${capturedText}</span>
+                <span>&#128205; ${Number(t.latitude).toFixed(4)}, ${Number(t.longitude).toFixed(4)}</span>
+                <span>&#128100; ${t.surveyor_username}</span>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;flex-shrink:0;">
+              ${
+                t.photos && t.photos.length && t.photos[0].file_url
+                  ? `<a href="${t.photos[0].file_url}" target="_blank" rel="noopener" title="Open Tree Photo" style="position:relative;display:block;width:136px;height:108px;border-radius:12px;overflow:hidden;border:1px solid #cbd5e1;box-shadow:0 2px 8px rgba(15,23,42,0.08);">
+                       <img src="${t.photos[0].file_url}" alt="${t.species_display}" style="width:100%;height:100%;object-fit:cover;display:block;" />
+                       ${t.photos.length > 1 ? `<span style="position:absolute;bottom:6px;right:6px;background:rgba(15,23,42,0.75);color:#fff;font-size:10.5px;font-weight:700;padding:2px 6px;border-radius:999px;">+${t.photos.length - 1}</span>` : ""}
+                     </a>`
+                  : `<div style="width:136px;height:108px;border-radius:12px;border:1px dashed #cbd5e1;background:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:#94a3b8;font-size:11.5px;font-weight:600;">
+                       <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 6 10 10 10 5 17 19 17 14 10 18 10 12 2"></polygon><line x1="12" y1="17" x2="12" y2="22"></line><line x1="8" y1="22" x2="16" y2="22"></line></svg>
+                       <span>No Tree Photo</span>
+                     </div>`
+              }
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr auto auto;gap:8px;">
+            <button type="button" class="map-btn">&#128506; View / Edit</button>
+            <button type="button" class="btn-secondary del-btn" style="color:#b91c1c;border-color:#fecaca;padding:8px 12px;">Delete</button>
+          </div>
+        `;
+        card.querySelector(".map-btn").addEventListener("click", () => openDetailModal(t));
+        card.querySelector(".del-btn").addEventListener("click", () => deleteTreeRecord(t));
+        container.appendChild(card);
+      });
+    }
+
+    function openDetailModal(tree) {
+      currentTreeModal = tree;
+      document.getElementById("modalTitle").textContent = `${tree.tree_tag_id} (#${tree.tree_number})`;
+      const photosHtml = (tree.photos || []).length
+        ? `<div style="display:flex;gap:8px;flex-wrap:wrap;">${tree.photos
+            .filter((p) => p.file_url)
+            .map((p) => `<img src="${p.file_url}" alt="Tree photo" style="width:90px;height:90px;object-fit:cover;border-radius:8px;border:1px solid #d8e2dc;" />`)
+            .join("")}</div>`
+        : `<span style="color:#64748b;">No photos attached.</span>`;
+
+      document.getElementById("modalBody").innerHTML = `
+        <div><strong>Species:</strong> ${tree.species_display}</div>
+        <div><strong>Survey ID:</strong> ${tree.survey_code} (${tree.survey_type})</div>
+        <div><strong>Coordinates (WGS84):</strong> ${tree.latitude}, ${tree.longitude} (${tree.coordinate_quality_status})</div>
+        <div><strong>Zone:</strong> ${tree.offline_area_name}</div>
+        <div><strong>Canopy:</strong> ${tree.canopy_spread} • <strong>Physically Marked:</strong> ${tree.is_physically_marked ? "Yes" : "No"}</div>
+        <div><strong>Remarks:</strong> ${tree.remarks || "None"}</div>
+        <div><strong>Photos:</strong><br/>${photosHtml}</div>
+        <a href="https://www.openstreetmap.org/?mlat=${tree.latitude}&mlon=${tree.longitude}#map=18/${tree.latitude}/${tree.longitude}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="text-align:center;">
+          Open Pin on OpenStreetMap
+        </a>
+      `;
+
+      document.getElementById("editHeightInput").value = tree.height_m || "";
+      document.getElementById("editGirthInput").value = tree.trunk_girth_cm || "";
+      document.getElementById("editHealthSelect").value = tree.health_status || "Healthy";
+      document.getElementById("editRemarksInput").value = tree.remarks || "";
+
+      const valBox = document.getElementById("modalValidationBox");
+      valBox.classList.toggle("hidden", !isSupervisorOrAdmin);
+      document.getElementById("detailModal").classList.remove("hidden");
+    }
+
+    async function deleteTreeRecord(tree) {
+      if (!confirm(`Delete survey ${tree.tree_tag_id}?`)) return;
+      const res = await authFetch(`/api/v1/trees/${tree.id}/`, {
+        method: "DELETE",
+        body: JSON.stringify({ reason: "Deleted from My Surveys UI" }),
+      });
+      if (!res) return;
+      const json = await res.json();
+      if (!res.ok) {
+        alert((json.error && json.error.message) || "Delete failed.");
+        return;
+      }
+      document.getElementById("detailModal").classList.add("hidden");
+      await Promise.all([loadSummary(), loadSurveys()]);
+    }
+
+    document.getElementById("saveEditBtn").addEventListener("click", async () => {
+      if (!currentTreeModal) return;
+      const res = await authFetch(`/api/v1/trees/${currentTreeModal.id}/`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          version: currentTreeModal.version,
+          height_m: document.getElementById("editHeightInput").value || null,
+          trunk_girth_cm: document.getElementById("editGirthInput").value || null,
+          health_status: document.getElementById("editHealthSelect").value,
+          remarks: document.getElementById("editRemarksInput").value.trim(),
+        }),
+      });
+      if (!res) return;
+      const json = await res.json();
+      if (!res.ok) {
+        alert((json.error && json.error.message) || "Update failed.");
+        return;
+      }
+      document.getElementById("detailModal").classList.add("hidden");
+      await Promise.all([loadSummary(), loadSurveys()]);
+    });
+
+    document.getElementById("deleteRecordBtn").addEventListener("click", () => {
+      if (currentTreeModal) deleteTreeRecord(currentTreeModal);
+    });
+
+    document.getElementById("closeDetailModalBtn").addEventListener("click", () => {
+      document.getElementById("detailModal").classList.add("hidden");
+    });
+
+    document.querySelectorAll("#modalValidationBox [data-decision]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!currentTreeModal) return;
+        const decision = btn.dataset.decision;
+        const reason = document.getElementById("validationReasonInput").value.trim();
+        const res = await authFetch(`/api/v1/validation/${currentTreeModal.id}/decision/`, {
+          method: "POST",
+          body: JSON.stringify({ decision, reason, version: currentTreeModal.version }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          alert((json.error && json.error.message) || "Validation decision failed.");
+          return;
+        }
+        document.getElementById("detailModal").classList.add("hidden");
+        document.getElementById("validationReasonInput").value = "";
+        await Promise.all([loadSummary(), loadSurveys()]);
+      });
+    });
+
+    document.querySelectorAll("#healthFilterGroup .pill-btn").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        document.querySelectorAll("#healthFilterGroup .pill-btn").forEach((p) => p.classList.remove("active"));
+        pill.classList.add("active");
+        currentHealth = pill.dataset.health;
+        loadSurveys();
+      });
+    });
+
+    let searchTimer = null;
+    document.getElementById("searchInput").addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(loadSurveys, 250);
+    });
+
+    document.getElementById("refreshBtn").addEventListener("click", () => {
+      loadSummary();
+      loadSurveys();
+    });
+
+    if (isSupervisorOrAdmin) {
+      document.getElementById("showAllUsersToggle").addEventListener("change", loadSurveys);
+      document.getElementById("surveyorFilterSelect").addEventListener("change", loadSurveys);
+    }
+
+    loadSummary();
+    loadSurveys();
+  })();
+</script>
+{% endblock %}

@@ -1,0 +1,647 @@
+{% extends "myapp/base.html" %}
+{% block title %}Survey Assignments | FRI Tree Census{% endblock %}
+
+{% block extra_styles %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+<style>
+  .page-shell {
+    align-items: flex-start;
+    padding: 20px 16px 40px;
+  }
+
+  .assign-shell {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto;
+    display: grid;
+    gap: 16px;
+  }
+
+  .top-nav {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+  }
+
+  .back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 13px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-muted);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .back-btn:hover {
+    background: #ecfdf5;
+    text-decoration: none;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+    display: grid;
+    gap: 14px;
+  }
+
+  .assign-grid {
+    display: grid;
+    grid-template-columns: 1.2fr 0.8fr;
+    gap: 16px;
+    align-items: start;
+  }
+
+  .assign-item {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 15px 16px;
+    display: grid;
+    gap: 8px;
+    background: var(--surface-muted);
+  }
+
+  .assign-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .status-pill {
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+
+  .status-ACTIVE {
+    background: #dcfce7;
+    color: #166534;
+  }
+
+  .status-COMPLETED {
+    background: #e0e7ff;
+    color: #3730a3;
+  }
+
+  .btn-sm {
+    padding: 7px 11px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .btn-sm.green {
+    background: #177838;
+    border-color: #177838;
+    color: #ffffff;
+  }
+
+  .btn-sm.danger {
+    color: #b91c1c;
+    border-color: #fecaca;
+    background: #fef2f2;
+  }
+
+  .manifest-pre {
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 14px;
+    border-radius: 10px;
+    font-size: 12px;
+    overflow-x: auto;
+    max-height: 280px;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  @media (max-width: 860px) {
+    .assign-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+{% include "myapp/_workspace_start.html" with active_nav="assignments" %}
+<div class="assign-shell">
+  <nav class="top-nav">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div>
+        <h1 style="margin:0;font-size:19px;">Survey Assignments &amp; Offline Manifests</h1>
+        <div style="font-size:12px;color:var(--text-muted);">
+          `/api/v1/assignments/` • Assign field areas to surveyors &amp; cut assignment offline packages
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a href="{% url 'ui-tile-cutter' %}" class="back-btn">Tile Cutter</a>
+      <a href="{% url 'ui-new-survey' %}" data-surveyor-only="true" class="back-btn">+ New Survey</a>
+    </div>
+  </nav>
+
+  <div id="assignAlert" class="alert" role="alert"></div>
+
+  <div class="assign-grid">
+    <!-- Left: Assignments List -->
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h2 style="margin:0;font-size:17px;">Assignments</h2>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="statusFilter" style="width:auto;padding:7px 10px;font-size:13px;">
+            <option value="">All Statuses</option>
+            <option value="ACTIVE">ACTIVE</option>
+            <option value="COMPLETED">COMPLETED</option>
+          </select>
+          <button type="button" id="refreshAssignBtn" class="back-btn">&#8635; Refresh</button>
+        </div>
+      </div>
+
+      <div id="assignmentsList" style="display:grid;gap:10px;"></div>
+    </section>
+
+    <!-- Right: Create / Edit Assignment (Supervisor / SuperAdmin) -->
+    <section class="card" id="assignEditorCard">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h2 style="margin:0;font-size:17px;" id="assignFormTitle">Create Assignment</h2>
+        <button type="button" id="cancelEditAssignBtn" class="btn-sm hidden">Cancel</button>
+      </div>
+      <div id="surveyorNote" class="hidden" style="font-size:13px;color:var(--text-muted);">
+        Surveyors can view their assigned areas and generate offline manifests. Supervisors &amp; Admins can
+        create or modify assignments.
+      </div>
+
+      <form id="assignmentForm" class="field-grid" novalidate>
+        <input type="hidden" id="editAssignId" value="" />
+        <div class="field">
+          <label for="assignTitleInput">Assignment Title</label>
+          <input id="assignTitleInput" type="text" placeholder="e.g., Dehradun FRI Census Wave 1" required />
+        </div>
+        <div class="field">
+          <label for="assignAreaSelect">Administrative Area</label>
+          <select id="assignAreaSelect">
+            <option value="">-- Select Area (Optional) --</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="assignUserSelect" id="assignUserLabel">Assigned User</label>
+          <select id="assignUserSelect" required>
+            <option value="">-- Select Assignee --</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="assignTilePkgSelect">Cut Tile Package / JSON (Optional)</label>
+          <select id="assignTilePkgSelect">
+            <option value="">-- Attach Cut Tile Package (Optional) --</option>
+          </select>
+        </div>
+        <div class="field-row-2">
+          <div class="field">
+            <label for="assignStatusSelect">Status</label>
+            <select id="assignStatusSelect">
+              <option value="ACTIVE">ACTIVE</option>
+              <option value="COMPLETED">COMPLETED</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="assignVersionInput">Package Version</label>
+            <input id="assignVersionInput" type="text" value="1.0.0" />
+          </div>
+        </div>
+        <div class="field-row-2">
+          <div class="field">
+            <label for="assignStartInput">Start Date</label>
+            <input id="assignStartInput" type="date" />
+          </div>
+          <div class="field">
+            <label for="assignEndInput">End Date</label>
+            <input id="assignEndInput" type="date" />
+          </div>
+        </div>
+        <button type="submit" id="saveAssignBtn" class="btn-primary">Create Assignment</button>
+      </form>
+    </section>
+  </div>
+
+  <section id="jsonMapPreviewCard" class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <div>
+        <h2 style="margin:0;font-size:17px;" id="mapPreviewTitle">Cut Tile JSON &amp; Assignment Map Viewer</h2>
+        <div style="font-size:12.5px;color:var(--text-muted);" id="mapPreviewSub">
+          Click "View on Map" on any assignment or upload a downloaded <code>*_manifest.json</code> file to preview its
+          cut polygons &amp; BBox.
+        </div>
+      </div>
+      <label class="back-btn" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
+        &#128194; Load Downloaded JSON on Map
+        <input type="file" id="uploadManifestJsonInput" accept=".json,application/json" style="display:none;" />
+      </label>
+    </div>
+    <div id="assignMapPreview"
+      style="width:100%;height:380px;border-radius:12px;border:1px solid var(--border);background:#e2e8f0;"></div>
+  </section>
+
+  <section id="manifestResultCard" class="card hidden">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <h2 style="margin:0;font-size:17px;">Generated Assignment Offline Manifest</h2>
+      <div id="manifestDownloads" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+    </div>
+    <pre id="manifestJsonPre" class="manifest-pre"></pre>
+  </section>
+</div>
+{% include "myapp/_workspace_end.html" %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+{% include "myapp/_free_map_script.html" %}
+<script>
+  (function () {
+    const loginUrl = "{% url 'ui-login' %}";
+    if (!getAccessToken()) {
+      window.location.replace(loginUrl);
+      return;
+    }
+
+    const cachedUser = JSON.parse(localStorage.getItem(AUTH_STORAGE_KEYS.user) || "{}");
+    const role = (cachedUser.is_superuser ? "superadmin" : (cachedUser.role || "surveyor")).toLowerCase();
+    const isSuperAdmin = role === "superadmin";
+    const isSupervisor = role === "supervisor";
+    const canManage = isSuperAdmin || isSupervisor;
+
+    if (!canManage) {
+      document.getElementById("assignmentForm").classList.add("hidden");
+      document.getElementById("surveyorNote").classList.remove("hidden");
+    } else {
+      document.getElementById("assignUserLabel").textContent = isSuperAdmin
+        ? "Assign to Supervisor"
+        : "Assign to Surveyor (My Team)";
+    }
+
+    const alertBox = document.getElementById("assignAlert");
+    let currentAssignments = [];
+    let assignMap = null;
+    let assignMapLayers = null;
+
+    function initAssignMap() {
+      if (assignMap || typeof createFreeMap !== "function") return;
+      assignMap = createFreeMap("assignMapPreview", { center: [22.5937, 78.9629], zoom: 5 });
+      if (assignMap && typeof L !== "undefined") {
+        assignMapLayers = L.layerGroup().addTo(assignMap);
+      }
+    }
+
+    function showCutAreaOnMap(title, bbox, polygonsGeoJson) {
+      initAssignMap();
+      if (!assignMap || !assignMapLayers || typeof L === "undefined") return;
+      assignMapLayers.clearLayers();
+      document.getElementById("mapPreviewTitle").textContent = `Map Preview: ${title}`;
+
+      let boundsGroup = L.featureGroup();
+      if (polygonsGeoJson && polygonsGeoJson.coordinates) {
+        const gj = L.geoJSON(polygonsGeoJson, {
+          style: { color: "#16a34a", weight: 3, dashArray: "6 4", fillColor: "#22c55e", fillOpacity: 0.25 },
+        });
+        gj.addTo(assignMapLayers);
+        gj.addTo(boundsGroup);
+      } else if (bbox && bbox.length === 4) {
+        const [minLon, minLat, maxLon, maxLat] = bbox;
+        const rect = L.rectangle([[minLat, minLon], [maxLat, maxLon]], {
+          color: "#0284c7",
+          weight: 2.8,
+          fillColor: "#38bdf8",
+          fillOpacity: 0.2,
+        });
+        rect.addTo(assignMapLayers);
+        rect.addTo(boundsGroup);
+      }
+
+      if (boundsGroup.getLayers().length) {
+        assignMap.fitBounds(boundsGroup.getBounds(), { padding: [26, 26], maxZoom: 15, animate: true });
+        document.getElementById("jsonMapPreviewCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    }
+
+    async function refreshAccessToken() {
+      const refresh = getRefreshToken();
+      if (!refresh) return false;
+      const res = await fetch("/api/auth/token/refresh/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data.access) localStorage.setItem(AUTH_STORAGE_KEYS.access, data.access);
+      if (data.refresh) localStorage.setItem(AUTH_STORAGE_KEYS.refresh, data.refresh);
+      return true;
+    }
+
+    async function authFetch(url, options = {}) {
+      const headers = {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+        Authorization: `Bearer ${getAccessToken()}`,
+      };
+      let res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        const ok = await refreshAccessToken();
+        if (!ok) {
+          clearAuthSession();
+          window.location.replace(loginUrl);
+          return null;
+        }
+        headers.Authorization = `Bearer ${getAccessToken()}`;
+        res = await fetch(url, { ...options, headers });
+      }
+      return res;
+    }
+
+    async function loadDropdownOptions() {
+      if (!canManage) return;
+      const [areaRes, userRes, pkgRes] = await Promise.all([
+        authFetch("/api/v1/geography/hierarchy/"),
+        authFetch("/api/v1/assignments/assignees/"),
+        authFetch("/api/v1/gis/tile-packages/"),
+      ]);
+      if (areaRes && areaRes.ok) {
+        const aj = await areaRes.json();
+        const sel = document.getElementById("assignAreaSelect");
+        sel.innerHTML = '<option value="">-- Select Area (Optional) --</option>';
+        (aj.data || []).forEach((a) => {
+          const opt = document.createElement("option");
+          opt.value = a.id;
+          opt.textContent = `${a.full_path} (${a.area_type})`;
+          sel.appendChild(opt);
+        });
+      }
+      if (userRes && userRes.ok) {
+        const uj = await userRes.json();
+        const sel = document.getElementById("assignUserSelect");
+        const placeholder = isSuperAdmin ? "-- Select Supervisor --" : "-- Select Surveyor --";
+        sel.innerHTML = `<option value="">${placeholder}</option>`;
+        ((uj.data && uj.data.results) || []).forEach((u) => {
+          const opt = document.createElement("option");
+          opt.value = u.id;
+          opt.textContent = `${u.username} (${u.email} • ${u.role})`;
+          sel.appendChild(opt);
+        });
+      }
+      if (pkgRes && pkgRes.ok) {
+        const pj = await pkgRes.json();
+        const sel = document.getElementById("assignTilePkgSelect");
+        sel.innerHTML = '<option value="">-- Attach Cut Tile Package (Optional) --</option>';
+        ((pj.data && pj.data.results) || []).forEach((p) => {
+          const opt = document.createElement("option");
+          opt.value = p.id;
+          const hasPoly = p.tile_manifest && p.tile_manifest.polygons_geojson ? " • Multi-Polygon" : "";
+          opt.textContent = `${p.package_name} (${p.total_tiles} tiles${hasPoly})`;
+          sel.appendChild(opt);
+        });
+      }
+    }
+
+    async function downloadPackage(pkgId, type, filename) {
+      const res = await authFetch(`/api/v1/gis/tile-packages/${pkgId}/download/?type=${type}`);
+      if (!res || !res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    async function generateManifest(assignId) {
+      hideAlert(alertBox);
+      const res = await authFetch(`/api/v1/assignments/${assignId}/download-manifest/`, {
+        method: "POST",
+        body: JSON.stringify({ min_zoom: 12, max_zoom: 15 }),
+      });
+      if (!res) return;
+      const json = await res.json();
+      if (!res.ok) {
+        showAlert(alertBox, "error", (json.error && json.error.message) || "Could not generate manifest.");
+        return;
+      }
+      const data = json.data;
+      document.getElementById("manifestResultCard").classList.remove("hidden");
+      document.getElementById("manifestJsonPre").textContent = JSON.stringify(data, null, 2);
+
+      const dlBox = document.getElementById("manifestDownloads");
+      dlBox.innerHTML = "";
+      if (data.tile_package && data.tile_package.id) {
+        const pkg = data.tile_package;
+        const mbtBtn = document.createElement("button");
+        mbtBtn.type = "button";
+        mbtBtn.className = "btn-sm green";
+        mbtBtn.textContent = "Download .mbtiles";
+        mbtBtn.addEventListener("click", () => downloadPackage(pkg.id, "mbtiles", `${pkg.area_code}_manifest.mbtiles`));
+        const jsonBtn = document.createElement("button");
+        jsonBtn.type = "button";
+        jsonBtn.className = "btn-sm";
+        jsonBtn.textContent = "Download JSON";
+        jsonBtn.addEventListener("click", () => downloadPackage(pkg.id, "json", `${pkg.area_code}_manifest.json`));
+        const previewBtn = document.createElement("button");
+        previewBtn.type = "button";
+        previewBtn.className = "btn-sm";
+        previewBtn.textContent = "Preview on Map";
+        previewBtn.addEventListener("click", () => {
+          const tm = pkg.tile_manifest || {};
+          showCutAreaOnMap(pkg.package_name || pkg.area_code, tm.bbox || pkg.bbox, tm.polygons_geojson);
+        });
+        dlBox.appendChild(mbtBtn);
+        dlBox.appendChild(jsonBtn);
+        dlBox.appendChild(previewBtn);
+      }
+      showAlert(alertBox, "success", `Manifest generated (${data.species_count} species, schema ${data.form_schema_version}).`);
+    }
+
+    function resetForm() {
+      document.getElementById("editAssignId").value = "";
+      document.getElementById("assignFormTitle").textContent = "Create Assignment";
+      document.getElementById("saveAssignBtn").textContent = "Create Assignment";
+      document.getElementById("cancelEditAssignBtn").classList.add("hidden");
+      document.getElementById("assignTitleInput").value = "";
+      document.getElementById("assignAreaSelect").value = "";
+      document.getElementById("assignUserSelect").value = "";
+      document.getElementById("assignTilePkgSelect").value = "";
+      document.getElementById("assignStatusSelect").value = "ACTIVE";
+      document.getElementById("assignVersionInput").value = "1.0.0";
+      document.getElementById("assignStartInput").value = "";
+      document.getElementById("assignEndInput").value = "";
+    }
+
+    function startEdit(a) {
+      document.getElementById("editAssignId").value = a.id;
+      document.getElementById("assignFormTitle").textContent = `Edit: ${a.title}`;
+      document.getElementById("saveAssignBtn").textContent = "Save Assignment";
+      document.getElementById("cancelEditAssignBtn").classList.remove("hidden");
+      document.getElementById("assignTitleInput").value = a.title;
+      document.getElementById("assignAreaSelect").value = a.area || "";
+      document.getElementById("assignUserSelect").value = a.assigned_to || "";
+      document.getElementById("assignStatusSelect").value = a.status;
+      document.getElementById("assignVersionInput").value = a.package_version || "1.0.0";
+      document.getElementById("assignStartInput").value = a.start_date || "";
+      document.getElementById("assignEndInput").value = a.end_date || "";
+    }
+
+    async function deleteAssignment(id, title) {
+      if (!confirm(`Delete assignment "${title}"?`)) return;
+      const res = await authFetch(`/api/v1/assignments/${id}/`, { method: "DELETE" });
+      if (!res || !res.ok) return;
+      showAlert(alertBox, "success", `Deleted assignment "${title}".`);
+      await loadAssignments();
+    }
+
+    function renderAssignments() {
+      const box = document.getElementById("assignmentsList");
+      box.innerHTML = "";
+      if (!currentAssignments.length) {
+        box.innerHTML = '<div style="padding:24px;text-align:center;color:#64748b;">No survey assignments found.</div>';
+        return;
+      }
+      currentAssignments.forEach((a) => {
+        const div = document.createElement("div");
+        div.className = "assign-item";
+        const firstPkg = (a.tile_packages && a.tile_packages.length) ? a.tile_packages[0] : null;
+        const assigneeLabel = (a.assigned_to_role || "").toLowerCase() === "supervisor" ? "Supervisor" : "Surveyor";
+        const hasGeom = Boolean(firstPkg || a.area_bbox);
+        div.innerHTML = `
+          <div class="assign-top">
+            <strong style="font-size:15px;">${a.title}</strong>
+            <span class="status-pill status-${a.status}">${a.status}</span>
+          </div>
+          <div style="font-size:12.5px;color:#475569;">
+            ${assigneeLabel}: <strong>${a.assigned_to_username}</strong> (${a.assigned_to_email})
+            • Area: <strong>${a.area_name || "Unassigned Area"}</strong> ${a.area_code ? `(${a.area_code})` : ""}
+          </div>
+          <div style="font-size:12px;color:#64748b;">
+            Package v${a.package_version} • Start: ${a.start_date || "-"} • End: ${a.end_date || "-"}
+            ${firstPkg ? ` • Cut Package: <strong>${firstPkg.package_name}</strong> (${firstPkg.total_tiles} tiles)` : ""}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn-sm green gen-manifest-btn">Generate Offline Manifest</button>
+            ${hasGeom ? '<button type="button" class="btn-sm view-map-btn">&#128506; View on Map</button>' : ""}
+            ${canManage ? '<button type="button" class="btn-sm edit-btn">Edit</button><button type="button" class="btn-sm danger del-btn">Delete</button>' : ""}
+          </div>
+        `;
+        div.querySelector(".gen-manifest-btn").addEventListener("click", () => generateManifest(a.id));
+        const vm = div.querySelector(".view-map-btn");
+        if (vm) {
+          vm.addEventListener("click", () => {
+            showCutAreaOnMap(
+              a.title,
+              (firstPkg && firstPkg.bbox) || a.area_bbox,
+              firstPkg ? firstPkg.polygons_geojson : null
+            );
+          });
+        }
+        const eb = div.querySelector(".edit-btn");
+        if (eb) eb.addEventListener("click", () => startEdit(a));
+        const db = div.querySelector(".del-btn");
+        if (db) db.addEventListener("click", () => deleteAssignment(a.id, a.title));
+        box.appendChild(div);
+      });
+    }
+
+    async function loadAssignments() {
+      const statusVal = document.getElementById("statusFilter").value;
+      const qs = statusVal ? `?status=${encodeURIComponent(statusVal)}` : "";
+      const res = await authFetch(`/api/v1/assignments/${qs}`);
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      currentAssignments = (json.data && json.data.results) || [];
+      renderAssignments();
+    }
+
+    document.getElementById("assignmentForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert(alertBox);
+      const editId = document.getElementById("editAssignId").value;
+      const payload = {
+        title: document.getElementById("assignTitleInput").value.trim(),
+        area_id: document.getElementById("assignAreaSelect").value || null,
+        assigned_to_id: parseInt(document.getElementById("assignUserSelect").value, 10),
+        tile_package_id: document.getElementById("assignTilePkgSelect").value || null,
+        status: document.getElementById("assignStatusSelect").value,
+        package_version: document.getElementById("assignVersionInput").value.trim() || "1.0.0",
+        start_date: document.getElementById("assignStartInput").value || null,
+        end_date: document.getElementById("assignEndInput").value || null,
+      };
+      const url = editId ? `/api/v1/assignments/${editId}/` : "/api/v1/assignments/";
+      const method = editId ? "PATCH" : "POST";
+      const res = await authFetch(url, { method, body: JSON.stringify(payload) });
+      if (!res) return;
+      const json = await res.json();
+      if (!res.ok) {
+        const msg = (json.error && json.error.message) || "Failed to save assignment.";
+        const fieldMsg = json.error && json.error.field_errors ? " — " + formatApiError(json.error.field_errors) : "";
+        showAlert(alertBox, "error", msg + fieldMsg);
+        return;
+      }
+      resetForm();
+      showAlert(alertBox, "success", `Saved assignment "${json.data.title}".`);
+      await loadAssignments();
+    });
+
+    document.getElementById("cancelEditAssignBtn").addEventListener("click", resetForm);
+    document.getElementById("statusFilter").addEventListener("change", loadAssignments);
+    document.getElementById("refreshAssignBtn").addEventListener("click", loadAssignments);
+
+    document.getElementById("uploadManifestJsonInput").addEventListener("change", (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(reader.result);
+          const root = parsed.tile_manifest || (parsed.tile_package && parsed.tile_package.tile_manifest) || parsed;
+          const bbox = root.bbox || (parsed.tile_package && parsed.tile_package.bbox);
+          const polys = root.polygons_geojson;
+          if (!bbox && !polys) {
+            showAlert(alertBox, "error", "Selected JSON file does not contain bbox or polygons_geojson.");
+            return;
+          }
+          showCutAreaOnMap(file.name, bbox, polys);
+          showAlert(alertBox, "success", `Loaded ${file.name} on map!`);
+        } catch (err) {
+          showAlert(alertBox, "error", "Invalid JSON file.");
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    initAssignMap();
+    loadDropdownOptions();
+    loadAssignments();
+  })();
+</script>
+{% endblock %}

@@ -1,0 +1,1253 @@
+import hashlib
+import json
+import math
+import os
+import sqlite3
+import struct
+import tempfile
+import uuid
+import zlib
+from datetime import timedelta
+from decimal import Decimal
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.contrib.gis.gdal import GDALRaster, OGRGeometry
+from django.contrib.gis.geos import GEOSGeometry, Point
+from django.contrib.gis.measure import D
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.files.base import ContentFile
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from .models import (
+    AdministrativeArea,
+    AuditEvent,
+    OfflineMapPackage,
+    SurveyAssignment,
+    SurveySession,
+    SyncBatch,
+    TreeObservation,
+    TreePhoto,
+    TreeSpecies,
+    UploadedRasterTile,
+    ValidationDecision,
+)
+
+User = get_user_model()
+
+
+class ConflictError(Exception):
+    """Raised when optimistic concurrency version checks fail (HTTP 409)."""
+
+    def __init__(self, message: str, current_version: int):
+        super().__init__(message)
+        self.message = message
+        self.current_version = current_version
+
+
+class AuditService:
+    """Append-only business audit logger (Section 15.3)."""
+
+    @staticmethod
+    def record(
+        actor,
+        action: str,
+        entity_type: str,
+        entity_id,
+        before_data=None,
+        after_data=None,
+        reason: str = "",
+        correlation_id: str = "",
+    ):
+        return AuditEvent.objects.create(
+            actor=actor if getattr(actor, "is_authenticated", False) else None,
+            action=action,
+            entity_type=entity_type,
+            entity_id=str(entity_id),
+            before_data=before_data or {},
+            after_data=after_data or {},
+            reason=reason or "",
+            correlation_id=str(correlation_id or uuid.uuid4()),
+        )
+
+
+class SpatialValidationService:
+    """Coordinate validation and GNSS quality assessment (Sections 10.3 & 13)."""
+
+    @staticmethod
+    def validate_wgs84(latitude, longitude):
+        try:
+            lat = float(latitude)
+            lon = float(longitude)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError({"coordinates": "Latitude and longitude must be valid numbers."}) from exc
+
+        if not (math.isfinite(lat) and math.isfinite(lon)):
+            raise ValidationError({"coordinates": "Coordinates must be finite numbers."})
+        if lat < -90 or lat > 90:
+            raise ValidationError({"latitude": "Latitude must be between -90 and 90."})
+        if lon < -180 or lon > 180:
+            raise ValidationError({"longitude": "Longitude must be between -180 and 180."})
+        if lat == 0.0 and lon == 0.0:
+            raise ValidationError({"coordinates": "Null Island (0, 0) coordinates are not valid for field surveys."})
+        return Decimal(str(round(lat, 7))), Decimal(str(round(lon, 7)))
+
+    @staticmethod
+    def assess_gnss_quality(horizontal_accuracy_m=None, satellites_used=None) -> str:
+        if horizontal_accuracy_m is not None:
+            acc = float(horizontal_accuracy_m)
+            if acc > 15.0:
+                return TreeObservation.QualityStatus.REVIEW
+            if acc > 3.0:
+                return TreeObservation.QualityStatus.WARNING
+        if satellites_used is not None and int(satellites_used) < 5:
+            return TreeObservation.QualityStatus.WARNING
+        return TreeObservation.QualityStatus.PASS
+
+
+class TreeObservationService:
+    """Transactional service for creating, updating, and scoping TreeObservations."""
+
+    @staticmethod
+    def scoped_queryset_for_user(user):
+        qs = TreeObservation.objects.select_related("species", "surveyor", "survey_session").prefetch_related("photos")
+        if user.is_superuser or getattr(user, "role", None) in ("admin", "superadmin"):
+            return qs
+        if getattr(user, "role", None) == "supervisor":
+            return qs.filter(Q(surveyor__supervisor=user) | Q(surveyor=user))
+        return qs.filter(surveyor=user)
+
+    @staticmethod
+    def _ensure_survey_session(actor, survey_code: str, survey_type: str, offline_area_name: str, assignment=None):
+        session, _ = SurveySession.objects.get_or_create(
+            survey_code=survey_code,
+            defaults={
+                "surveyor": actor,
+                "survey_type": survey_type,
+                "offline_area_name": offline_area_name or "Delhi Central Zone (10-18)",
+                "assignment": assignment,
+                "status": SurveySession.Status.SUBMITTED,
+                "submitted_at": timezone.now(),
+            },
+        )
+        return session
+
+    @classmethod
+    def create_observation(cls, actor, data: dict, correlation_id: str = ""):
+        client_uuid = data.get("client_record_uuid") or uuid.uuid4()
+        existing = TreeObservation.objects.filter(client_record_uuid=client_uuid).first()
+        if existing:
+            return existing, False
+
+        lat, lon = SpatialValidationService.validate_wgs84(
+            data["latitude"], data["longitude"]
+        )
+        accuracy = data.get("horizontal_accuracy_m")
+        satellites = data.get("satellites_used")
+        quality_status = data.get("coordinate_quality_status") or SpatialValidationService.assess_gnss_quality(
+            accuracy, satellites
+        )
+
+        survey_code = data.get("survey_code") or f"SURV-{int(timezone.now().timestamp() * 1000)}"
+        survey_type = data.get("survey_type") or SurveySession.SurveyType.TREE_SURVEY
+
+        administrative_area = None
+        if data.get("administrative_area_id"):
+            administrative_area = AdministrativeArea.objects.filter(
+                id=data["administrative_area_id"]
+            ).first()
+            if not administrative_area:
+                raise ValidationError({"administrative_area_id": "Administrative area not found."})
+
+        offline_area_name = (data.get("offline_area_name") or "").strip()
+        if not offline_area_name and administrative_area:
+            offline_area_name = administrative_area.full_path
+
+        # Secondary duplicate guard: same surveyor + same survey_code + same tree_tag_id
+        if data.get("survey_code"):
+            dup_same_tag = TreeObservation.objects.filter(
+                surveyor=actor,
+                survey_code=survey_code,
+                tree_tag_id=data["tree_tag_id"],
+            ).first()
+            if dup_same_tag:
+                return dup_same_tag, False
+
+        assignment = None
+        if data.get("assignment_id"):
+            assignment = SurveyAssignment.objects.filter(id=data["assignment_id"]).first()
+            if not assignment:
+                raise ValidationError({"assignment_id": "Unknown assignment ID."})
+            if not (actor.is_superuser or actor.role in ("supervisor", "admin", "superadmin")) and assignment.assigned_to_id != actor.id:
+                raise PermissionDenied("You are not assigned to this survey area.")
+            if not administrative_area and assignment.area:
+                administrative_area = assignment.area
+                if not offline_area_name:
+                    offline_area_name = assignment.area.full_path
+
+        species = None
+        if data.get("species_id") is not None:
+            species = TreeSpecies.objects.filter(id=data["species_id"]).first()
+            if not species:
+                raise ValidationError({"species_id": "Selected tree species does not exist."})
+
+        # PostGIS near-duplicate proximity signal (within 3m) per Section 10.5
+        candidate_point = Point(float(lon), float(lat), srid=4326)
+        nearby_dup = (
+            TreeObservation.objects.filter(geom__distance_lte=(candidate_point, D(m=3)))
+            .exclude(client_record_uuid=client_uuid)
+            .values_list("id", "tree_tag_id")
+            .first()
+        )
+
+        try:
+            with transaction.atomic():
+                session = cls._ensure_survey_session(
+                    actor=actor,
+                    survey_code=survey_code,
+                    survey_type=survey_type,
+                    offline_area_name=offline_area_name,
+                    assignment=assignment,
+                )
+                tree = TreeObservation.objects.create(
+                    client_record_uuid=client_uuid,
+                    survey_session=session,
+                    survey_code=survey_code,
+                    survey_type=survey_type,
+                    surveyor=actor,
+                    assignment=assignment,
+                    administrative_area=administrative_area,
+                    device_id=data.get("device_id", ""),
+                    tree_tag_id=data["tree_tag_id"],
+                    tree_number=str(data["tree_number"]),
+                    species=species,
+                    custom_species_name=data.get("custom_species_name", ""),
+                    height_m=data.get("height_m"),
+                    trunk_girth_cm=data.get("trunk_girth_cm"),
+                    canopy_spread=data.get("canopy_spread") or TreeObservation.CanopySpread.MEDIUM,
+                    other_details=data.get("other_details", ""),
+                    health_status=data.get("health_status") or TreeObservation.HealthStatus.HEALTHY,
+                    health_notes=data.get("health_notes", ""),
+                    latitude=lat,
+                    longitude=lon,
+                    altitude_m=data.get("altitude_m"),
+                    srid=4326,
+                    horizontal_accuracy_m=accuracy,
+                    satellites_used=satellites,
+                    gps_samples=data.get("gps_samples") or [],
+                    coordinate_quality_status=quality_status,
+                    offline_area_name=offline_area_name,
+                    remarks=data.get("remarks", ""),
+                    is_physically_marked=bool(data.get("is_physically_marked", False)),
+                    general_survey_data=data.get("general_survey_data") or {},
+                    household_survey_data=data.get("household_survey_data") or {},
+                    attribute_schema_version=data.get("attribute_schema_version") or "tree-form-1.0",
+                    sync_status=TreeObservation.SyncStatus.SERVER_RECEIVED,
+                    approval_status=TreeObservation.ApprovalStatus.PENDING_REVIEW,
+                    captured_at=data.get("captured_at") or timezone.now(),
+                )
+                after_audit = {
+                    "tree_tag_id": tree.tree_tag_id,
+                    "tree_number": tree.tree_number,
+                    "survey_type": tree.survey_type,
+                    "health_status": tree.health_status,
+                    "version": tree.version,
+                }
+                if nearby_dup:
+                    after_audit["possible_nearby_duplicate_id"] = str(nearby_dup[0])
+                    after_audit["possible_nearby_duplicate_tag"] = nearby_dup[1]
+                AuditService.record(
+                    actor=actor,
+                    action="TREE_OBSERVATION_CREATED",
+                    entity_type="TreeObservation",
+                    entity_id=tree.id,
+                    after_data=after_audit,
+                    correlation_id=correlation_id,
+                )
+        except IntegrityError:
+            existing = TreeObservation.objects.filter(client_record_uuid=client_uuid).first()
+            if existing:
+                return existing, False
+            raise
+        return tree, True
+
+    @classmethod
+    def update_observation(cls, actor, tree: TreeObservation, data: dict, expected_version=None, correlation_id: str = ""):
+        if not (actor.is_superuser or actor.role in ("supervisor", "admin", "superadmin")) and tree.surveyor_id != actor.id:
+            raise PermissionDenied("You do not have permission to edit this tree observation.")
+
+        if expected_version is not None and int(expected_version) != tree.version:
+            raise ConflictError(
+                "The server record has changed since you last loaded it.",
+                current_version=tree.version,
+            )
+
+        before_snapshot = {
+            "health_status": tree.health_status,
+            "height_m": str(tree.height_m) if tree.height_m is not None else None,
+            "trunk_girth_cm": str(tree.trunk_girth_cm) if tree.trunk_girth_cm is not None else None,
+            "version": tree.version,
+        }
+
+        if "latitude" in data or "longitude" in data:
+            lat, lon = SpatialValidationService.validate_wgs84(
+                data.get("latitude", tree.latitude),
+                data.get("longitude", tree.longitude),
+            )
+            tree.latitude = lat
+            tree.longitude = lon
+
+        if "species_id" in data:
+            if data["species_id"] is None:
+                tree.species = None
+            else:
+                species = TreeSpecies.objects.filter(id=data["species_id"]).first()
+                if not species:
+                    raise ValidationError({"species_id": "Selected tree species does not exist."})
+                tree.species = species
+
+        updatable_fields = (
+            "tree_tag_id",
+            "tree_number",
+            "custom_species_name",
+            "height_m",
+            "trunk_girth_cm",
+            "canopy_spread",
+            "other_details",
+            "health_status",
+            "health_notes",
+            "altitude_m",
+            "horizontal_accuracy_m",
+            "satellites_used",
+            "offline_area_name",
+            "remarks",
+            "is_physically_marked",
+            "general_survey_data",
+            "household_survey_data",
+        )
+        for field in updatable_fields:
+            if field in data:
+                setattr(tree, field, data[field])
+
+        tree.version += 1
+
+        with transaction.atomic():
+            tree.save()
+            AuditService.record(
+                actor=actor,
+                action="TREE_OBSERVATION_UPDATED",
+                entity_type="TreeObservation",
+                entity_id=tree.id,
+                before_data=before_snapshot,
+                after_data={
+                    "health_status": tree.health_status,
+                    "height_m": str(tree.height_m) if tree.height_m is not None else None,
+                    "trunk_girth_cm": str(tree.trunk_girth_cm) if tree.trunk_girth_cm is not None else None,
+                    "version": tree.version,
+                },
+                correlation_id=correlation_id,
+            )
+        return tree
+
+    @classmethod
+    def delete_observation(
+        cls,
+        actor,
+        tree: TreeObservation,
+        reason: str = "",
+        archive_only: bool = False,
+        correlation_id: str = "",
+    ):
+        is_superadmin = actor.is_superuser or getattr(actor, "role", None) in ("admin", "superadmin")
+        is_supervisor = getattr(actor, "role", None) == "supervisor"
+
+        if tree.approval_status == TreeObservation.ApprovalStatus.APPROVED and not is_superadmin:
+            raise PermissionDenied("Only a Super Admin can delete or archive an approved record.")
+
+        if not (is_superadmin or is_supervisor) and tree.surveyor_id != actor.id:
+            raise PermissionDenied("You do not have permission to delete this tree observation.")
+
+        tree_id = str(tree.id)
+        snapshot = {
+            "tree_tag_id": tree.tree_tag_id,
+            "tree_number": tree.tree_number,
+            "approval_status": tree.approval_status,
+            "version": tree.version,
+        }
+
+        with transaction.atomic():
+            if archive_only or tree.approval_status == TreeObservation.ApprovalStatus.APPROVED:
+                tree.approval_status = TreeObservation.ApprovalStatus.ARCHIVED
+                tree.version += 1
+                tree.save(update_fields=["approval_status", "version", "updated_at"])
+                AuditService.record(
+                    actor=actor,
+                    action="TREE_OBSERVATION_ARCHIVED",
+                    entity_type="TreeObservation",
+                    entity_id=tree_id,
+                    before_data=snapshot,
+                    after_data={"approval_status": tree.approval_status, "version": tree.version},
+                    reason=reason,
+                    correlation_id=correlation_id,
+                )
+                return {"archived": True, "id": tree_id}
+
+            AuditService.record(
+                actor=actor,
+                action="TREE_OBSERVATION_DELETED",
+                entity_type="TreeObservation",
+                entity_id=tree_id,
+                before_data=snapshot,
+                reason=reason,
+                correlation_id=correlation_id,
+            )
+            tree.delete()
+        return {"deleted": True, "id": tree_id}
+
+
+class SyncService:
+    """Idempotent offline batch synchronization processor (Section 12 & Appendix A)."""
+
+    @classmethod
+    def process_batch(cls, actor, payload: dict, correlation_id: str = ""):
+        batch_uuid = payload["batch_uuid"]
+        existing_batch = SyncBatch.objects.filter(batch_uuid=batch_uuid).first()
+        if existing_batch:
+            return existing_batch, False
+
+        chunk_index = payload.get("chunk_index", 1)
+        total_chunks = payload.get("total_chunks", 1)
+        if chunk_index > total_chunks:
+            raise ValidationError({"chunk_index": "chunk_index cannot be greater than total_chunks."})
+
+        items = payload.get("items", [])
+        max_chunk = getattr(settings, "SYNC_MAX_CHUNK_SIZE", 25)
+        if len(items) > max_chunk:
+            raise ValidationError(
+                {"items": f"Chunk size {len(items)} exceeds maximum allowed {max_chunk} records per batch."}
+            )
+
+        results = []
+        seen_in_batch = set()
+        for item in items:
+            raw_client_uuid = item.get("client_record_uuid")
+            try:
+                if not raw_client_uuid:
+                    raise ValidationError({"client_record_uuid": "client_record_uuid is required for sync deduplication."})
+                client_uuid = uuid.UUID(str(raw_client_uuid))
+            except (ValueError, TypeError, ValidationError) as exc:
+                results.append(
+                    {
+                        "client_record_uuid": str(raw_client_uuid or ""),
+                        "result": "VALIDATION_ERROR",
+                        "message": "Invalid or missing client_record_uuid UUID.",
+                    }
+                )
+                continue
+
+            if client_uuid in seen_in_batch:
+                existing = TreeObservation.objects.filter(client_record_uuid=client_uuid).first()
+                results.append(
+                    {
+                        "client_record_uuid": str(client_uuid),
+                        "result": "ALREADY_ACCEPTED",
+                        "server_record_id": str(existing.id) if existing else None,
+                        "server_version": existing.version if existing else None,
+                        "acknowledged_at": timezone.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    }
+                )
+                continue
+            seen_in_batch.add(client_uuid)
+
+            operation = item.get("operation", "CREATE").upper()
+            coords = (item.get("geometry") or {}).get("coordinates") or []
+            coord_meta = item.get("coordinate_metadata") or {}
+            attrs = item.get("attributes") or {}
+
+            try:
+                if len(coords) != 2:
+                    raise ValidationError({"geometry": "Point geometry must include [longitude, latitude]."})
+                lon, lat = coords[0], coords[1]
+
+                obs_data = {
+                    "client_record_uuid": client_uuid,
+                    "device_id": payload.get("device_id", ""),
+                    "assignment_id": payload.get("assignment_id"),
+                    "attribute_schema_version": payload.get("form_schema_version", "tree-form-1.0"),
+                    "captured_at": item.get("captured_at") or timezone.now(),
+                    "latitude": lat,
+                    "longitude": lon,
+                    "altitude_m": coord_meta.get("altitude_m") or attrs.get("altitude_m"),
+                    "horizontal_accuracy_m": coord_meta.get("horizontal_accuracy_m"),
+                    "satellites_used": coord_meta.get("satellites_used"),
+                    "coordinate_quality_status": coord_meta.get("quality_status"),
+                    "survey_code": attrs.get("survey_code") or f"SURV-{str(batch_uuid)[:8]}",
+                    "survey_type": attrs.get("survey_type") or SurveySession.SurveyType.TREE_SURVEY,
+                    "tree_tag_id": attrs.get("tree_tag_id") or f"TREE-{str(client_uuid)[:8].upper()}",
+                    "tree_number": str(attrs.get("tree_number") or "1"),
+                    "species_id": attrs.get("species_id"),
+                    "custom_species_name": attrs.get("custom_species_name", ""),
+                    "height_m": attrs.get("height_m"),
+                    "trunk_girth_cm": attrs.get("trunk_girth_cm"),
+                    "canopy_spread": attrs.get("canopy_spread") or TreeObservation.CanopySpread.MEDIUM,
+                    "other_details": attrs.get("other_details", ""),
+                    "health_status": attrs.get("health_status") or TreeObservation.HealthStatus.HEALTHY,
+                    "health_notes": attrs.get("health_notes", ""),
+                    "offline_area_name": attrs.get("offline_area_name", "Delhi Central Zone (10-18)"),
+                    "remarks": attrs.get("remarks", ""),
+                    "is_physically_marked": bool(attrs.get("is_physically_marked", False)),
+                }
+
+                if operation == "UPDATE":
+                    existing = TreeObservation.objects.filter(client_record_uuid=client_uuid).first()
+                    if existing:
+                        updated = TreeObservationService.update_observation(
+                            actor=actor,
+                            tree=existing,
+                            data=obs_data,
+                            expected_version=item.get("version"),
+                            correlation_id=correlation_id,
+                        )
+                        results.append(
+                            {
+                                "client_record_uuid": str(client_uuid),
+                                "result": "ACCEPTED",
+                                "server_record_id": str(updated.id),
+                                "server_version": updated.version,
+                                "acknowledged_at": timezone.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            }
+                        )
+                        continue
+
+                tree, created = TreeObservationService.create_observation(
+                    actor=actor, data=obs_data, correlation_id=correlation_id
+                )
+                results.append(
+                    {
+                        "client_record_uuid": str(client_uuid),
+                        "result": "ACCEPTED" if created else "ALREADY_ACCEPTED",
+                        "server_record_id": str(tree.id),
+                        "server_version": tree.version,
+                        "acknowledged_at": timezone.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    }
+                )
+            except ConflictError as exc:
+                results.append(
+                    {
+                        "client_record_uuid": str(client_uuid),
+                        "result": "CONFLICT",
+                        "code": "STALE_RECORD_VERSION",
+                        "message": exc.message,
+                        "current_server_version": exc.current_version,
+                    }
+                )
+            except (ValidationError, PermissionDenied) as exc:
+                results.append(
+                    {
+                        "client_record_uuid": str(client_uuid),
+                        "result": "VALIDATION_ERROR",
+                        "message": str(exc),
+                    }
+                )
+
+        try:
+            batch = SyncBatch.objects.create(
+                batch_uuid=batch_uuid,
+                surveyor=actor,
+                device_id=payload.get("device_id", ""),
+                form_schema_version=payload.get("form_schema_version", "tree-form-1.0"),
+                chunk_index=chunk_index,
+                total_chunks=total_chunks,
+                status="COMPLETED",
+                results=results,
+                completed_at=timezone.now(),
+            )
+        except IntegrityError:
+            existing_batch = SyncBatch.objects.filter(batch_uuid=batch_uuid).first()
+            if existing_batch:
+                return existing_batch, False
+            raise
+        return batch, True
+
+
+class MediaService:
+    """Secure image validation and SHA-256 verification for TreePhoto uploads (Section 8.5)."""
+
+    MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+
+    @staticmethod
+    def detect_image_mime(raw_bytes: bytes) -> str | None:
+        if raw_bytes.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg"
+        if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+            return "image/webp"
+        return None
+
+    @classmethod
+    def store_content(cls, photo: TreePhoto, raw_bytes: bytes, filename: str):
+        if not raw_bytes:
+            raise ValidationError({"file": "Uploaded image is empty."})
+        if len(raw_bytes) > cls.MAX_UPLOAD_BYTES:
+            raise ValidationError({"file": "Image exceeds maximum allowed size of 10 MB."})
+
+        mime_type = cls.detect_image_mime(raw_bytes)
+        if not mime_type:
+            raise ValidationError({"file": "Unsupported image signature. Only JPEG, PNG, and WEBP are allowed."})
+
+        sha256_hex = hashlib.sha256(raw_bytes).hexdigest()
+        ext = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}[mime_type]
+        safe_name = filename or f"{photo.id}{ext}"
+
+        photo.file.save(safe_name, ContentFile(raw_bytes), save=False)
+        photo.original_filename = safe_name
+        photo.mime_type = mime_type
+        photo.size_bytes = len(raw_bytes)
+        photo.sha256_checksum = sha256_hex
+        photo.upload_status = TreePhoto.UploadStatus.UPLOADED
+        photo.save()
+        return photo
+
+
+class ValidationService:
+    """Supervisor/Validator decision workflow with optimistic concurrency and audit trail."""
+
+    DECISION_STATUS_MAP = {
+        ValidationDecision.Decision.APPROVE: TreeObservation.ApprovalStatus.APPROVED,
+        ValidationDecision.Decision.RETURN_FOR_CORRECTION: TreeObservation.ApprovalStatus.NEEDS_CORRECTION,
+        ValidationDecision.Decision.REJECT: TreeObservation.ApprovalStatus.REJECTED,
+    }
+
+    @classmethod
+    def apply_decision(
+        cls,
+        reviewer,
+        tree: TreeObservation,
+        decision: str,
+        reason: str = "",
+        expected_version=None,
+        correlation_id: str = "",
+    ):
+        if expected_version is not None and int(expected_version) != tree.version:
+            raise ConflictError(
+                "The tree observation has been modified before your validation decision.",
+                current_version=tree.version,
+            )
+
+        if decision in (
+            ValidationDecision.Decision.RETURN_FOR_CORRECTION,
+            ValidationDecision.Decision.REJECT,
+        ) and not (reason or "").strip():
+            raise ValidationError({"reason": "Reason is required when returning or rejecting a record."})
+
+        previous_status = tree.approval_status
+        new_status = cls.DECISION_STATUS_MAP[decision]
+
+        with transaction.atomic():
+            tree.approval_status = new_status
+            tree.version += 1
+            tree.save(update_fields=["approval_status", "version", "updated_at"])
+
+            decision_obj = ValidationDecision.objects.create(
+                tree=tree,
+                revision=tree.version,
+                reviewer=reviewer,
+                decision=decision,
+                reason=(reason or "").strip(),
+                previous_status=previous_status,
+                new_status=new_status,
+            )
+            AuditService.record(
+                actor=reviewer,
+                action=f"VALIDATION_{decision}",
+                entity_type="TreeObservation",
+                entity_id=tree.id,
+                before_data={"approval_status": previous_status},
+                after_data={"approval_status": new_status, "version": tree.version},
+                reason=decision_obj.reason,
+                correlation_id=correlation_id,
+            )
+        return tree, decision_obj
+
+
+class SurveyAssignmentService:
+    """CRUD service for SurveyAssignment linking administrative areas to surveyors."""
+
+    @staticmethod
+    def scoped_queryset_for_user(user):
+        qs = SurveyAssignment.objects.select_related("area", "assigned_to").prefetch_related("tile_packages").all()
+        if user.is_superuser or getattr(user, "role", None) in (User.Role.ADMIN, "superadmin"):
+            return qs
+        if getattr(user, "role", None) == User.Role.SUPERVISOR:
+            return qs.filter(Q(assigned_to=user) | Q(assigned_to__supervisor=user))
+        return qs.filter(assigned_to=user)
+
+    @classmethod
+    def _validate_assignee_for_actor(cls, actor, assignee):
+        is_admin = bool(actor.is_superuser or getattr(actor, "role", None) in (User.Role.ADMIN, "superadmin"))
+        if not is_admin and getattr(actor, "role", None) == User.Role.SUPERVISOR:
+            if assignee.role != User.Role.SURVEYOR or assignee.supervisor_id != actor.id:
+                raise ValidationError(
+                    {"assigned_to_id": "Supervisors can only assign to surveyors under their supervision."}
+                )
+
+    @classmethod
+    def create_assignment(cls, actor, data: dict, correlation_id: str = ""):
+        area = None
+        if data.get("area_id"):
+            area = AdministrativeArea.objects.filter(id=data["area_id"]).first()
+            if not area:
+                raise ValidationError({"area_id": "Administrative area not found."})
+
+        tile_pkg = None
+        if data.get("tile_package_id"):
+            tile_pkg = OfflineMapPackage.objects.select_related("area").filter(id=data["tile_package_id"]).first()
+            if not tile_pkg:
+                raise ValidationError({"tile_package_id": "Cut tile package not found."})
+            if area is None:
+                area = tile_pkg.area
+
+        assignee = User.objects.filter(id=data["assigned_to_id"], is_active=True).first()
+        if not assignee:
+            raise ValidationError({"assigned_to_id": "Active target user not found."})
+        cls._validate_assignee_for_actor(actor, assignee)
+
+        with transaction.atomic():
+            assignment = SurveyAssignment.objects.create(
+                title=data["title"].strip(),
+                area=area,
+                assigned_to=assignee,
+                status=data.get("status", SurveyAssignment.Status.ACTIVE),
+                package_version=data.get("package_version", "1.0.0"),
+                start_date=data.get("start_date"),
+                end_date=data.get("end_date"),
+            )
+            if tile_pkg is not None:
+                tile_pkg.assignment = assignment
+                tile_pkg.save(update_fields=["assignment"])
+            AuditService.record(
+                actor=actor,
+                action="ASSIGNMENT_CREATED",
+                entity_type="SurveyAssignment",
+                entity_id=assignment.id,
+                after_data={
+                    "title": assignment.title,
+                    "assigned_to": assignee.email,
+                    "status": assignment.status,
+                    "tile_package_id": str(tile_pkg.id) if tile_pkg else None,
+                },
+                correlation_id=correlation_id,
+            )
+        return assignment
+
+    @classmethod
+    def update_assignment(cls, actor, assignment: SurveyAssignment, data: dict, correlation_id: str = ""):
+        before = {
+            "title": assignment.title,
+            "status": assignment.status,
+            "assigned_to": assignment.assigned_to.email,
+        }
+        if "title" in data:
+            assignment.title = data["title"].strip()
+        if "area_id" in data:
+            if data["area_id"] is None:
+                assignment.area = None
+            else:
+                area = AdministrativeArea.objects.filter(id=data["area_id"]).first()
+                if not area:
+                    raise ValidationError({"area_id": "Administrative area not found."})
+                assignment.area = area
+        if "assigned_to_id" in data:
+            assignee = User.objects.filter(id=data["assigned_to_id"], is_active=True).first()
+            if not assignee:
+                raise ValidationError({"assigned_to_id": "Active target user not found."})
+            cls._validate_assignee_for_actor(actor, assignee)
+            assignment.assigned_to = assignee
+        tile_pkg = None
+        if data.get("tile_package_id"):
+            tile_pkg = OfflineMapPackage.objects.filter(id=data["tile_package_id"]).first()
+            if not tile_pkg:
+                raise ValidationError({"tile_package_id": "Cut tile package not found."})
+        for field in ("status", "package_version", "start_date", "end_date"):
+            if field in data:
+                setattr(assignment, field, data[field])
+
+        with transaction.atomic():
+            assignment.save()
+            if tile_pkg is not None:
+                tile_pkg.assignment = assignment
+                tile_pkg.save(update_fields=["assignment"])
+            AuditService.record(
+                actor=actor,
+                action="ASSIGNMENT_UPDATED",
+                entity_type="SurveyAssignment",
+                entity_id=assignment.id,
+                before_data=before,
+                after_data={
+                    "title": assignment.title,
+                    "status": assignment.status,
+                    "assigned_to": assignment.assigned_to.email,
+                },
+                correlation_id=correlation_id,
+            )
+        return assignment
+
+    @classmethod
+    def delete_assignment(cls, actor, assignment: SurveyAssignment, correlation_id: str = ""):
+        assignment_id = str(assignment.id)
+        before = {"title": assignment.title, "assigned_to": assignment.assigned_to.email}
+        with transaction.atomic():
+            AuditService.record(
+                actor=actor,
+                action="ASSIGNMENT_DELETED",
+                entity_type="SurveyAssignment",
+                entity_id=assignment_id,
+                before_data=before,
+                correlation_id=correlation_id,
+            )
+            assignment.delete()
+        return {"deleted": True, "id": assignment_id}
+
+
+class AdminUserService:
+    """Super Admin user lifecycle service (create, update, activate/disable with audit)."""
+
+    @staticmethod
+    def _resolve_supervisor(supervisor_id):
+        if supervisor_id is None:
+            return None
+        sup = User.objects.filter(id=supervisor_id, role=User.Role.SUPERVISOR).first()
+        if not sup:
+            raise ValidationError({"supervisor_id": "Selected supervisor does not exist or is not a supervisor."})
+        return sup
+
+    @classmethod
+    def create_user(cls, actor, data: dict, correlation_id: str = ""):
+        supervisor = cls._resolve_supervisor(data.get("supervisor_id"))
+        with transaction.atomic():
+            user = User.objects.create_user(
+                email=data["email"],
+                username=data["username"],
+                mobile_number=data["mobile_number"],
+                password=data["password"],
+                role=data.get("role", User.Role.SURVEYOR),
+                supervisor=supervisor,
+                first_name=data.get("first_name", ""),
+                last_name=data.get("last_name", ""),
+                is_active=data.get("is_active", True),
+            )
+            AuditService.record(
+                actor=actor,
+                action="ADMIN_USER_CREATED",
+                entity_type="CustomUser",
+                entity_id=user.id,
+                after_data={
+                    "email": user.email,
+                    "role": user.role,
+                    "supervisor_id": user.supervisor_id,
+                    "is_active": user.is_active,
+                },
+                correlation_id=correlation_id,
+            )
+        return user
+
+    @classmethod
+    def update_user(cls, actor, target_user, data: dict, correlation_id: str = ""):
+        before = {
+            "username": target_user.username,
+            "mobile_number": target_user.mobile_number,
+            "role": target_user.role,
+            "supervisor_id": target_user.supervisor_id,
+            "is_active": target_user.is_active,
+        }
+        if "username" in data:
+            cleaned = data["username"].strip()
+            if User.objects.filter(username__iexact=cleaned).exclude(pk=target_user.pk).exists():
+                raise ValidationError({"username": "A user with this username already exists."})
+            target_user.username = cleaned
+        if "mobile_number" in data:
+            cleaned = data["mobile_number"].strip()
+            if User.objects.filter(mobile_number=cleaned).exclude(pk=target_user.pk).exists():
+                raise ValidationError({"mobile_number": "A user with this mobile number already exists."})
+            target_user.mobile_number = cleaned
+        if "supervisor_id" in data:
+            target_user.supervisor = cls._resolve_supervisor(data["supervisor_id"])
+        if data.get("password"):
+            target_user.set_password(data["password"])
+
+        for field in ("role", "first_name", "last_name", "is_active"):
+            if field in data:
+                setattr(target_user, field, data[field])
+
+        with transaction.atomic():
+            target_user.save()
+            AuditService.record(
+                actor=actor,
+                action="ADMIN_USER_UPDATED",
+                entity_type="CustomUser",
+                entity_id=target_user.id,
+                before_data=before,
+                after_data={
+                    "username": target_user.username,
+                    "mobile_number": target_user.mobile_number,
+                    "role": target_user.role,
+                    "supervisor_id": target_user.supervisor_id,
+                    "is_active": target_user.is_active,
+                },
+                reason=data.get("reason", ""),
+                correlation_id=correlation_id,
+            )
+        return target_user
+
+    @classmethod
+    def deactivate_user(cls, actor, target_user, reason: str = "", correlation_id: str = ""):
+        if target_user.pk == actor.pk:
+            raise ValidationError({"user": "You cannot deactivate your own account."})
+        before = {"is_active": target_user.is_active}
+        with transaction.atomic():
+            target_user.is_active = False
+            target_user.save(update_fields=["is_active"])
+            AuditService.record(
+                actor=actor,
+                action="ADMIN_USER_DEACTIVATED",
+                entity_type="CustomUser",
+                entity_id=target_user.id,
+                before_data=before,
+                after_data={"is_active": False},
+                reason=reason,
+                correlation_id=correlation_id,
+            )
+        return {"deactivated": True, "id": target_user.id}
+
+
+class TileCutterService:
+    """Slippy-map Web Mercator tile cutting & offline package manifest generator (Section 14.3)."""
+
+    MAX_TILES_PER_PACKAGE = 100_000
+    AVG_TILE_BYTES = 22_500
+
+    @staticmethod
+    def deg2num(lat_deg: float, lon_deg: float, zoom: int) -> tuple[int, int]:
+        lat_clamped = max(-85.05112878, min(85.05112878, float(lat_deg)))
+        lat_rad = math.radians(lat_clamped)
+        n = 2 ** zoom
+        xtile = int((float(lon_deg) + 180.0) / 360.0 * n)
+        ytile = int((1.0 - math.asinh(math.tan(lat_rad)) / math.pi) / 2.0 * n)
+        xtile = max(0, min(n - 1, xtile))
+        ytile = max(0, min(n - 1, ytile))
+        return xtile, ytile
+
+    @classmethod
+    def compute_tile_grid(cls, bbox: list[float], min_zoom: int, max_zoom: int) -> dict:
+        min_lon, min_lat, max_lon, max_lat = [float(v) for v in bbox]
+        if min_lon >= max_lon or min_lat >= max_lat:
+            raise ValidationError({"bbox": "Bounding box must have min_lon < max_lon and min_lat < max_lat."})
+
+        zoom_levels = []
+        total_tiles = 0
+        for z in range(min_zoom, max_zoom + 1):
+            x1, y1 = cls.deg2num(max_lat, min_lon, z)
+            x2, y2 = cls.deg2num(min_lat, max_lon, z)
+            x_min, x_max = min(x1, x2), max(x1, x2)
+            y_min, y_max = min(y1, y2), max(y1, y2)
+            count = (x_max - x_min + 1) * (y_max - y_min + 1)
+            total_tiles += count
+            zoom_levels.append(
+                {
+                    "zoom": z,
+                    "x_min": x_min,
+                    "x_max": x_max,
+                    "y_min": y_min,
+                    "y_max": y_max,
+                    "tile_count": count,
+                }
+            )
+
+        if total_tiles > cls.MAX_TILES_PER_PACKAGE:
+            raise ValidationError(
+                {
+                    "max_zoom": (
+                        f"Selected region and zoom range produces {total_tiles} tiles, exceeding limit "
+                        f"{cls.MAX_TILES_PER_PACKAGE}. Select a smaller coverage area or lower max_zoom."
+                    )
+                }
+            )
+
+        return {
+            "total_tiles": total_tiles,
+            "estimated_size_bytes": total_tiles * cls.AVG_TILE_BYTES,
+            "zoom_levels": zoom_levels,
+        }
+
+    @classmethod
+    def cut_tiles(
+        cls,
+        actor,
+        area: AdministrativeArea | None = None,
+        min_zoom: int = 12,
+        max_zoom: int = 16,
+        tile_format: str = OfflineMapPackage.TileFormat.MBTILES,
+        layer_set: list[str] | None = None,
+        bbox_override: list[float] | None = None,
+        polygons_geojson: dict | None = None,
+        package_name: str = "",
+        assignment: SurveyAssignment | None = None,
+        correlation_id: str = "",
+    ) -> OfflineMapPackage:
+        bbox = bbox_override or (area.get_bbox() if area else None)
+        if not bbox and polygons_geojson and polygons_geojson.get("coordinates"):
+            xs, ys = [], []
+            for poly in polygons_geojson["coordinates"]:
+                for ring in poly:
+                    for pt in ring:
+                        xs.append(float(pt[0]))
+                        ys.append(float(pt[1]))
+            if xs and ys:
+                bbox = [min(xs), min(ys), max(xs), max(ys)]
+        if not bbox:
+            raise ValidationError(
+                {"bbox": "Provide a georeferenced TIFF, bounding box, or polygon coverage."}
+            )
+
+        grid = cls.compute_tile_grid(bbox, min_zoom, max_zoom)
+        layers = layer_set or ["satellite_base", "osm_base"]
+        ws = settings.GEOSERVER_WORKSPACE
+        area_label = area.name if area else "Custom Map Cut"
+        area_code = area.code if area else "CUSTOM"
+        area_full_path = area.full_path if area else "Custom Map Cut"
+        pkg_name = (package_name or "").strip() or f"{area_label} (z{min_zoom}-z{max_zoom})"
+        pkg_version = f"1.0.{int(timezone.now().timestamp())}"
+
+        manifest_core = {
+            "area_id": str(area.id) if area else None,
+            "area_code": area_code,
+            "area_full_path": area_full_path,
+            "bbox": bbox,
+            "polygons_geojson": polygons_geojson,
+            "min_zoom": min_zoom,
+            "max_zoom": max_zoom,
+            "tile_format": tile_format,
+            "layer_set": layers,
+            "zoom_levels": grid["zoom_levels"],
+            "total_tiles": grid["total_tiles"],
+            "tile_sources": {
+                "osm_xyz": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+                "geoserver_wms": (
+                    f"/api/v1/gis/geoserver/wms/?service=WMS&request=GetMap&layers={ws}:satellite_mosaic"
+                    f"&bbox={bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]}&srs=EPSG:4326"
+                ),
+            },
+        }
+        checksum = hashlib.sha256(
+            json.dumps(manifest_core, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+
+        with transaction.atomic():
+            pkg = OfflineMapPackage.objects.create(
+                area=area,
+                assignment=assignment,
+                created_by=actor if getattr(actor, "is_authenticated", False) else None,
+                package_name=pkg_name,
+                bbox=bbox,
+                min_zoom=min_zoom,
+                max_zoom=max_zoom,
+                tile_format=tile_format,
+                layer_set=layers,
+                total_tiles=grid["total_tiles"],
+                estimated_size_bytes=grid["estimated_size_bytes"],
+                package_version=pkg_version,
+                checksum=checksum,
+                tile_manifest=manifest_core,
+                expires_at=timezone.now() + timedelta(days=30),
+            )
+            AuditService.record(
+                actor=actor,
+                action="TILE_PACKAGE_CUT",
+                entity_type="OfflineMapPackage",
+                entity_id=pkg.id,
+                after_data={
+                    "area_code": area_code,
+                    "area_full_path": area_full_path,
+                    "min_zoom": min_zoom,
+                    "max_zoom": max_zoom,
+                    "total_tiles": pkg.total_tiles,
+                    "checksum": checksum,
+                },
+                correlation_id=correlation_id,
+            )
+        return pkg
+
+    @staticmethod
+    def build_mbtiles_bytes(package: OfflineMapPackage) -> bytes:
+        """Build a valid SQLite MBTiles container with metadata & tile index for the cut package."""
+        fd, tmp_path = tempfile.mkstemp(suffix=".mbtiles")
+        os.close(fd)
+        try:
+            conn = sqlite3.connect(tmp_path)
+            cur = conn.cursor()
+            cur.execute("CREATE TABLE metadata (name TEXT, value TEXT);")
+            cur.execute(
+                "CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);"
+            )
+            cur.execute(
+                "CREATE TABLE tile_cut_index (zoom_level INTEGER, x_min INTEGER, x_max INTEGER, y_min INTEGER, y_max INTEGER, tile_count INTEGER);"
+            )
+            bounds_str = ",".join(str(x) for x in package.bbox)
+            meta_rows = [
+                ("name", package.package_name),
+                ("type", "baselayer"),
+                ("version", package.package_version),
+                ("description", f"FRI Pan-India Offline Tile Cut: {package.area.full_path if package.area else 'Custom Map Cut'}"),
+                ("format", "png" if package.tile_format == "mbtiles" else package.tile_format),
+                ("bounds", bounds_str),
+                ("minzoom", str(package.min_zoom)),
+                ("maxzoom", str(package.max_zoom)),
+                ("checksum_sha256", package.checksum),
+                ("licence_id", package.licence_id),
+            ]
+            cur.executemany("INSERT INTO metadata (name, value) VALUES (?, ?);", meta_rows)
+            for zl in package.tile_manifest.get("zoom_levels", []):
+                cur.execute(
+                    "INSERT INTO tile_cut_index (zoom_level, x_min, x_max, y_min, y_max, tile_count) VALUES (?, ?, ?, ?, ?, ?);",
+                    (zl["zoom"], zl["x_min"], zl["x_max"], zl["y_min"], zl["y_max"], zl["tile_count"]),
+                )
+            conn.commit()
+            conn.close()
+            with open(tmp_path, "rb") as fp:
+                return fp.read()
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+
+class RasterTileService:
+    """Processes uploaded GeoTIFF/TIFF files with GDAL and builds PNG previews."""
+
+    @staticmethod
+    def _encode_rgba_png(width: int, height: int, rgba_bytes: bytes) -> bytes:
+        def _chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+        raw = bytearray()
+        stride = width * 4
+        for y in range(height):
+            raw.append(0)  # filter type 0
+            start = y * stride
+            raw.extend(rgba_bytes[start : start + stride])
+        ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(bytes(raw), level=6)) + _chunk(b"IEND", b"")
+
+    @staticmethod
+    def _normalize_band_to_u8(values, nodata=None):
+        arr = list(values)
+        valid = [float(v) for v in arr if (nodata is None or v != nodata) and not math.isnan(float(v))]
+        if not valid:
+            return [0] * len(arr), [0] * len(arr)
+        vmin = min(valid)
+        vmax = max(valid)
+        if 0.0 <= vmin and vmax <= 255.0 and vmax > vmin and vmax > 1.0:
+            # Already 8-bit scale
+            out = [0 if (nodata is not None and v == nodata) else max(0, min(255, int(v))) for v in arr]
+        elif vmax == vmin:
+            out = [0 if (nodata is not None and v == nodata) else 180 for v in arr]
+        else:
+            span = vmax - vmin
+            out = [
+                0 if (nodata is not None and v == nodata) else max(0, min(255, int((float(v) - vmin) * 255.0 / span)))
+                for v in arr
+            ]
+        alpha = [0 if (nodata is not None and v == nodata) else 255 for v in arr]
+        return out, alpha
+
+    @classmethod
+    def process_uploaded_tiff(cls, raster_obj: UploadedRasterTile) -> UploadedRasterTile:
+        gdal_r = None
+        bbox_4326 = []
+        srid_val = None
+        preview_bytes = None
+        width = 0
+        height = 0
+        band_count = 1
+
+        try:
+            gdal_r = GDALRaster(raster_obj.tiff_file.path)
+            width = int(gdal_r.width)
+            height = int(gdal_r.height)
+            band_count = len(gdal_r.bands)
+            if gdal_r.srs:
+                srid_val = gdal_r.srs.srid
+
+            # Extract & transform bounding box to EPSG:4326
+            ext = gdal_r.extent
+            if ext and len(ext) == 4 and abs(ext[2] - ext[0]) > 1e-9 and abs(ext[3] - ext[1]) > 1e-9:
+                ogr_box = OGRGeometry.from_bbox(ext)
+                if gdal_r.srs:
+                    ogr_box.srs = gdal_r.srs
+                    if srid_val != 4326:
+                        ogr_box.transform(4326)
+                xmin, ymin, xmax, ymax = ogr_box.extent
+                if -180.0 <= xmin <= 180.0 and -180.0 <= xmax <= 180.0 and -90.0 <= ymin <= 90.0 and -90.0 <= ymax <= 90.0:
+                    bbox_4326 = [
+                        round(float(xmin), 6),
+                        round(float(ymin), 6),
+                        round(float(xmax), 6),
+                        round(float(ymax), 6),
+                    ]
+
+            # Build downsampled PNG preview (max 1280px on longest side)
+            if width > 0 and height > 0 and band_count >= 1:
+                max_dim = 1280
+                if max(width, height) > max_dim:
+                    scale = max_dim / float(max(width, height))
+                    pw = max(1, int(round(width * scale)))
+                    ph = max(1, int(round(height * scale)))
+                else:
+                    pw, ph = width, height
+
+                def _band_flat(band):
+                    raw = band.data(offset=(0, 0), size=(width, height), shape=(pw, ph))
+                    return raw.flatten().tolist() if hasattr(raw, "flatten") else list(raw)
+
+                b0_raw = _band_flat(gdal_r.bands[0])
+                nd0 = gdal_r.bands[0].nodata_value
+                r_ch, alpha_ch = cls._normalize_band_to_u8(b0_raw, nd0)
+
+                if band_count >= 3:
+                    g_ch, _ = cls._normalize_band_to_u8(
+                        _band_flat(gdal_r.bands[1]), gdal_r.bands[1].nodata_value
+                    )
+                    b_ch, _ = cls._normalize_band_to_u8(
+                        _band_flat(gdal_r.bands[2]), gdal_r.bands[2].nodata_value
+                    )
+                    if band_count >= 4:
+                        alpha_ch, _ = cls._normalize_band_to_u8(
+                            _band_flat(gdal_r.bands[3]), gdal_r.bands[3].nodata_value
+                        )
+                else:
+                    g_ch = r_ch
+                    b_ch = r_ch
+
+                rgba = bytearray(pw * ph * 4)
+                for idx in range(pw * ph):
+                    off = idx * 4
+                    rgba[off] = r_ch[idx]
+                    rgba[off + 1] = g_ch[idx]
+                    rgba[off + 2] = b_ch[idx]
+                    rgba[off + 3] = alpha_ch[idx]
+                preview_bytes = cls._encode_rgba_png(pw, ph, bytes(rgba))
+        finally:
+            gdal_r = None
+
+        raster_obj.width = width
+        raster_obj.height = height
+        raster_obj.band_count = band_count
+        raster_obj.srid = srid_val
+        raster_obj.bbox = bbox_4326
+        raster_obj.detected_area = None
+        if preview_bytes:
+            raster_obj.preview_png.save(f"{raster_obj.id}_preview.png", ContentFile(preview_bytes), save=False)
+        raster_obj.save()
+        return raster_obj
