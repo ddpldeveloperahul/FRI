@@ -1,0 +1,15 @@
+asgiref==3.12.1
+certifi==2026.11.20
+charset-normalizer==3.5.3
+Django==5.2.20
+djangorestframework==3.18.3
+djangorestframework-simplejwt==5.5.1
+idna==3.21
+psycopg2-binary==2.9.13
+PyJWT==2.15.1
+requests==2.34.2
+sqlparse==0.6.1
+typing_extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.0
+waitress>=3.0.2,<4.0
