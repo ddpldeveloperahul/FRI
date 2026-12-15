@@ -1,0 +1,1269 @@
+{% extends "myapp/base.html" %}
+{% block title %}Administrative Areas &amp; GIS Boundaries | FRI Tree Census{% endblock %}
+
+{% block extra_styles %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+<style>
+  .page-shell {
+    align-items: flex-start;
+    padding: 12px 14px 36px;
+  }
+
+  .areas-shell {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto;
+    display: grid;
+    gap: 14px;
+  }
+
+  .top-nav {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+  }
+
+  .back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 13px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-muted);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .back-btn:hover {
+    background: #ecfdf5;
+    text-decoration: none;
+  }
+
+  .back-btn.primary {
+    background: #177838;
+    border-color: #177838;
+    color: #ffffff;
+  }
+
+  .back-btn.primary:hover {
+    background: #146630;
+  }
+
+  .stats-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+    gap: 10px;
+  }
+
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 12px 14px;
+    display: grid;
+    gap: 3px;
+  }
+
+  .stat-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+  }
+
+  .stat-num {
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--primary);
+  }
+
+  .cascade-card {
+    background: var(--surface);
+    border: 1px solid #bbf7d0;
+    border-radius: 16px;
+    padding: 16px 20px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+    display: grid;
+    gap: 12px;
+  }
+
+  .cascade-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+
+  .selected-scope-bar {
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    border-radius: 12px;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: #14532d;
+  }
+
+  .geoserver-bar {
+    background: #f8fafc;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 11px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: var(--text);
+  }
+
+  .workspace-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 18px 20px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+    display: grid;
+    gap: 14px;
+  }
+
+  .filter-bar {
+    display: grid;
+    grid-template-columns: 1fr 140px;
+    gap: 10px;
+  }
+
+  .tree-list {
+    max-height: 670px;
+    overflow-y: auto;
+    display: grid;
+    gap: 6px;
+    padding-right: 4px;
+  }
+
+  .tree-node {
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 10px 12px;
+    background: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+
+  .tree-node:hover {
+    border-color: #86efac;
+    background: #f8faf8;
+  }
+
+  .tree-node.active {
+    border-color: #15803d;
+    background: #f0fdf4;
+  }
+
+  .tree-node-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .indent-guide {
+    color: #94a3b8;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+
+  .type-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    flex-shrink: 0;
+  }
+
+  .type-STATE {
+    background: #dbeafe;
+    color: #1e40af;
+  }
+
+  .type-DISTRICT {
+    background: #dcfce7;
+    color: #166534;
+  }
+
+  .type-ZONE {
+    background: #fef3c7;
+    color: #92400e;
+  }
+
+  .type-WARD {
+    background: #ede9fe;
+    color: #5b21b6;
+  }
+
+  .type-BLOCK {
+    background: #ccfbf1;
+    color: #115e59;
+  }
+
+  .node-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #0f172a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .node-sub {
+    font-size: 11.5px;
+    color: #64748b;
+  }
+
+  .node-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .mini-btn {
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #0f172a;
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .mini-btn:hover {
+    background: #e2e8f0;
+  }
+
+  .mini-btn.danger {
+    color: #b91c1c;
+    border-color: #fecaca;
+    background: #fef2f2;
+  }
+
+  .map-wrap {
+    position: relative;
+    height: 74vh;
+    min-height: 480px;
+    border-radius: 14px;
+    border: 1px solid #cbd5e1;
+    background: #e8efe7;
+    overflow: hidden;
+  }
+
+  .map-wrap.is-fullscreen,
+  .map-wrap:fullscreen {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    min-height: 100vh;
+    border-radius: 0;
+    border: none;
+    z-index: 9999;
+  }
+
+  .map-fullscreen-btn {
+    position: absolute;
+    top: 12px;
+    left: 54px;
+    z-index: 500;
+    background: rgba(255, 255, 255, 0.95);
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+  }
+
+  .map-fullscreen-btn:hover {
+    background: #f0fdf4;
+    border-color: #177838;
+    color: #177838;
+  }
+
+  #leafletAreaMap {
+    width: 100%;
+    height: 100%;
+    z-index: 1;
+  }
+
+  .map-overlay-pill {
+    position: absolute;
+    bottom: 10px;
+    left: 10px;
+    z-index: 500;
+    background: rgba(15, 23, 42, 0.84);
+    color: #ffffff;
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 11.5px;
+    font-weight: 600;
+    pointer-events: none;
+  }
+
+  .meta-box {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px 14px;
+    display: grid;
+    gap: 6px;
+    font-size: 12.5px;
+  }
+
+  .bbox-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+
+  .bbox-grid input {
+    padding: 8px 9px;
+    font-size: 12.5px;
+  }
+
+  textarea#areaGeoJsonInput {
+    min-height: 92px;
+    font-family: Consolas, monospace;
+    font-size: 12px;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  @media (max-width: 900px) {
+
+    .workspace-grid,
+    .cascade-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .bbox-grid {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+{% include "myapp/_workspace_start.html" with active_nav="areas" %}
+<div class="areas-shell">
+  <nav class="top-nav">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div>
+        <h1 style="margin:0;font-size:19px;">Administrative Areas &amp; GIS Hierarchy</h1>
+        <div style="font-size:12px;color:var(--text-muted);">
+          Free OpenStreetMap / Esri Satellite Map • Cascading State &rarr; District &rarr; Block Zoom • PostGIS
+          (SRID=4326)
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a href="{% url 'ui-tile-cutter' %}" class="back-btn">Area &amp; Tile Cutter</a>
+      <a href="{% url 'ui-new-survey' %}" data-surveyor-only="true" class="back-btn">+ New Survey</a>
+    </div>
+  </nav>
+
+  <div id="areasAlert" class="alert" role="alert"></div>
+
+  <!-- Live Hierarchy Counts -->
+  <section class="stats-strip">
+    <div class="stat-card">
+      <span class="stat-label">Total Areas</span>
+      <span class="stat-num" id="statTotal">0</span>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">States / UTs</span>
+      <span class="stat-num" id="statState">0</span>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Districts</span>
+      <span class="stat-num" id="statDistrict">0</span>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Zones</span>
+      <span class="stat-num" id="statZone">0</span>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Wards</span>
+      <span class="stat-num" id="statWard">0</span>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Blocks</span>
+      <span class="stat-num" id="statBlock">0</span>
+    </div>
+  </section>
+
+  <!-- Cascading State -> District -> Block Selector with Map Auto-Zoom -->
+  <section class="cascade-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <div>
+        <h2 style="margin:0;font-size:16.5px;">Select Area &amp; Zoom Map (State &rarr; District &rarr; Block / Zone)
+        </h2>
+        <div style="font-size:12.5px;color:var(--text-muted);">
+          State select karte hi map us State par zoom hoga aur uske Districts niche populate honge; District select par
+          uske Blocks/Zones aayenge aur map zoom hoga.
+        </div>
+      </div>
+      <button type="button" id="resetIndiaZoomBtn" class="back-btn">Reset India View</button>
+    </div>
+
+    <div class="cascade-grid">
+      <div class="field">
+        <label for="cascadeStateSelect">1. State / UT</label>
+        <select id="cascadeStateSelect">
+          <option value="">-- Select State --</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="cascadeDistrictSelect">2. District (under selected State)</label>
+        <select id="cascadeDistrictSelect" disabled>
+          <option value="">-- Select District --</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="cascadeBlockSelect">3. Block / Zone / Ward (under selected District)</label>
+        <select id="cascadeBlockSelect" disabled>
+          <option value="">-- Select Block / Zone --</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="selected-scope-bar">
+      <div>
+        <strong>Selected Scope:</strong>
+        <span id="cascadeScopeText">All India (click State, District, or Block)</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a href="{% url 'ui-tile-cutter' %}" id="cutSelectedTilesLink" class="back-btn primary hidden">
+          Cut Offline Tiles for Selected Area &rarr;
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Full-Screen Interactive India Map Card -->
+  <section class="card" style="padding: 16px 18px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h2 style="margin:0;font-size:17.5px;">Interactive India GIS Map (OSM / Esri Satellite)</h2>
+        <span id="selectedAreaBadge" class="type-badge type-DISTRICT">India View</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" id="toggleMapFullscreenBtn" class="back-btn primary">&#x26F6; Full Screen Map</button>
+      </div>
+    </div>
+
+    <div class="map-wrap" id="areaMapWrap">
+      <button type="button" id="innerMapFullscreenBtn" class="map-fullscreen-btn">&#x26F6; Full Screen</button>
+      <div id="leafletAreaMap"></div>
+      <span class="map-overlay-pill" id="canvasLabelPill">All Administrative Boundaries</span>
+    </div>
+
+    <div class="meta-box" id="inspectorMetaBox" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));">
+      <div><strong>Full Hierarchy Path:</strong> <span id="metaFullPath">Select a State, District, or Block to zoom and
+          inspect</span></div>
+      <div><strong>Code &amp; Version:</strong> <span id="metaCodeVersion">-</span></div>
+      <div><strong>WGS84 BBox:</strong> <span id="metaBbox">-</span></div>
+      <div><strong>PostGIS Geometry:</strong> <span id="metaGeomStatus">-</span></div>
+    </div>
+  </section>
+
+  <!-- PostGIS + GeoServer Integration Bar -->
+  <section class="geoserver-bar">
+    <div>
+      <strong>PostGIS + GeoServer Spatial Layer:</strong>
+      <span id="geoserverStatusText">Ready (`geom` SRID=4326 / `/api/v1/gis/boundaries/`)</span>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" id="checkGeoServerBtn" class="back-btn">Check GeoServer</button>
+      <button type="button" id="publishGeoServerBtn" class="back-btn hidden">Publish to GeoServer</button>
+    </div>
+  </section>
+
+  <div class="workspace-grid">
+    <!-- Left Column: Parent-Child Tree Explorer -->
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h2 style="margin:0;font-size:17px;">Parent-Child Hierarchy Tree</h2>
+        <button type="button" id="newAreaModeBtn" class="back-btn hidden">+ New Area</button>
+      </div>
+
+      <div class="filter-bar">
+        <input id="areaSearchInput" type="text" placeholder="Search area name or code..." />
+        <select id="areaTypeFilter">
+          <option value="">All Types</option>
+          <option value="STATE">STATE</option>
+          <option value="DISTRICT">DISTRICT</option>
+          <option value="ZONE">ZONE</option>
+          <option value="WARD">WARD</option>
+          <option value="BLOCK">BLOCK</option>
+        </select>
+      </div>
+
+      <div id="hierarchyTreeList" class="tree-list"></div>
+    </section>
+
+    <!-- Right Column: Create / Edit AdministrativeArea Form (Supervisor / SuperAdmin) -->
+    <div>
+      <section class="card" id="areaEditorCard">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <h2 style="margin:0;font-size:17px;" id="editorTitle">Add Administrative Area</h2>
+          <button type="button" id="resetEditorBtn" class="mini-btn hidden">Cancel Edit</button>
+        </div>
+        <div id="readOnlyNotice" style="font-size:13px;color:var(--text-muted);" class="hidden">
+          Read-only view for Surveyors. Only Supervisors or Admins can create/edit areas.
+        </div>
+
+        <form id="areaForm" class="field-grid" novalidate>
+          <input type="hidden" id="editAreaId" value="" />
+
+          <div class="field-row-2">
+            <div class="field">
+              <label for="areaNameInput">Area Name</label>
+              <input id="areaNameInput" type="text" placeholder="e.g., Central Zone" required />
+            </div>
+            <div class="field">
+              <label for="areaCodeInput">Unique Code</label>
+              <input id="areaCodeInput" type="text" placeholder="e.g., DL-ZONE-CENTRAL" required />
+            </div>
+          </div>
+
+          <div class="field-row-2">
+            <div class="field">
+              <label for="areaTypeInput">Area Type</label>
+              <select id="areaTypeInput">
+                <option value="STATE">State / UT</option>
+                <option value="DISTRICT">District</option>
+                <option value="ZONE" selected>Zone</option>
+                <option value="WARD">Ward</option>
+                <option value="BLOCK">Block / Taluka</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="areaParentInput">Parent Area (`parent` self-link)</label>
+              <select id="areaParentInput">
+                <option value="">-- Root (No Parent) --</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>BBox &rarr; Boundary Polygon Builder (WGS84 / SRID=4326)</label>
+            <div class="bbox-grid">
+              <input id="bboxMinLon" type="number" step="0.0001" placeholder="Min Lon" value="77.1800" />
+              <input id="bboxMinLat" type="number" step="0.0001" placeholder="Min Lat" value="28.6000" />
+              <input id="bboxMaxLon" type="number" step="0.0001" placeholder="Max Lon" value="77.2600" />
+              <input id="bboxMaxLat" type="number" step="0.0001" placeholder="Max Lat" value="28.6700" />
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+              <button type="button" id="buildGeoJsonBtn" class="mini-btn">
+                Generate GeoJSON Polygon from BBox
+              </button>
+              <button type="button" id="useMapBoundsBtn" class="mini-btn">
+                Use Current Map View Bounds
+              </button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="areaGeoJsonInput">Boundary GeoJSON (`boundary_geojson` &rarr; synced to PostGIS `geom`)</label>
+            <textarea id="areaGeoJsonInput"
+              placeholder='{"type": "MultiPolygon", "coordinates": [[[[77.18, 28.60], ...]]]}'></textarea>
+          </div>
+
+          <button type="submit" id="saveAreaBtn" class="btn-primary">Create Administrative Area</button>
+        </form>
+      </section>
+    </div>
+  </div>
+</div>
+{% include "myapp/_workspace_end.html" %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+{% include "myapp/_free_map_script.html" %}
+<script>
+  (function () {
+    const loginUrl = "{% url 'ui-login' %}";
+    if (!getAccessToken()) {
+      window.location.replace(loginUrl);
+      return;
+    }
+
+    const cachedUser = JSON.parse(localStorage.getItem(AUTH_STORAGE_KEYS.user) || "{}");
+    const userRole = (cachedUser.role || "surveyor").toLowerCase();
+    const canWrite = userRole === "supervisor" || userRole === "admin" || userRole === "superadmin";
+    const canDeleteOrPublish = userRole === "admin" || userRole === "superadmin";
+
+    if (canWrite) {
+      document.getElementById("newAreaModeBtn").classList.remove("hidden");
+    } else {
+      document.getElementById("areaForm").classList.add("hidden");
+      document.getElementById("readOnlyNotice").classList.remove("hidden");
+    }
+    if (canDeleteOrPublish) {
+      document.getElementById("publishGeoServerBtn").classList.remove("hidden");
+    }
+
+    const alertBox = document.getElementById("areasAlert");
+    const cascadeStateSelect = document.getElementById("cascadeStateSelect");
+    const cascadeDistrictSelect = document.getElementById("cascadeDistrictSelect");
+    const cascadeBlockSelect = document.getElementById("cascadeBlockSelect");
+    const cutLink = document.getElementById("cutSelectedTilesLink");
+
+    let allAreas = [];
+    let areaById = {};
+    let geoFeatures = {};
+    let selectedAreaId = null;
+
+    // Initialize Free Leaflet Map (OpenStreetMap + Esri Satellite + OpenTopoMap)
+    let map = null;
+    let boundaryLayerGroup = null;
+    let highlightLayerGroup = null;
+
+    function initMap() {
+      map = createFreeMap("leafletAreaMap", { center: [22.5937, 78.9629], zoom: 5 });
+      if (!map) return;
+      boundaryLayerGroup = L.layerGroup().addTo(map);
+      highlightLayerGroup = L.layerGroup().addTo(map);
+    }
+
+    async function refreshAccessToken() {
+      const refresh = getRefreshToken();
+      if (!refresh) return false;
+      const res = await fetch("/api/auth/token/refresh/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data.access) localStorage.setItem(AUTH_STORAGE_KEYS.access, data.access);
+      if (data.refresh) localStorage.setItem(AUTH_STORAGE_KEYS.refresh, data.refresh);
+      return true;
+    }
+
+    async function authFetch(url, options = {}) {
+      const headers = {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+        Authorization: `Bearer ${getAccessToken()}`,
+      };
+      let res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        const ok = await refreshAccessToken();
+        if (!ok) {
+          clearAuthSession();
+          window.location.replace(loginUrl);
+          return null;
+        }
+        headers.Authorization = `Bearer ${getAccessToken()}`;
+        res = await fetch(url, { ...options, headers });
+      }
+      return res;
+    }
+
+    function computeStats() {
+      const counts = { STATE: 0, DISTRICT: 0, ZONE: 0, WARD: 0, BLOCK: 0 };
+      allAreas.forEach((a) => {
+        if (counts[a.area_type] !== undefined) counts[a.area_type] += 1;
+      });
+      document.getElementById("statTotal").textContent = allAreas.length;
+      document.getElementById("statState").textContent = counts.STATE;
+      document.getElementById("statDistrict").textContent = counts.DISTRICT;
+      document.getElementById("statZone").textContent = counts.ZONE;
+      document.getElementById("statWard").textContent = counts.WARD;
+      document.getElementById("statBlock").textContent = counts.BLOCK;
+    }
+
+    function getDescendants(rootId) {
+      const result = [];
+      const queue = [rootId];
+      const seen = new Set([rootId]);
+      while (queue.length) {
+        const cur = queue.shift();
+        allAreas.forEach((a) => {
+          if (a.parent === cur && !seen.has(a.id)) {
+            seen.add(a.id);
+            result.push(a);
+            queue.push(a.id);
+          }
+        });
+      }
+      return result;
+    }
+
+    function getAncestorsMap(area) {
+      const chain = [];
+      let cur = area;
+      const seen = new Set();
+      while (cur && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        chain.push(cur);
+        cur = cur.parent ? areaById[cur.parent] : null;
+      }
+      return chain;
+    }
+
+    function populateCascadeStates() {
+      const prevState = cascadeStateSelect.value;
+      const states = allAreas.filter((a) => a.area_type === "STATE");
+      cascadeStateSelect.innerHTML = '<option value="">-- Select State --</option>';
+      states.forEach((s) => {
+        const opt = document.createElement("option");
+        opt.value = s.id;
+        opt.textContent = `${s.name} (${s.code})`;
+        cascadeStateSelect.appendChild(opt);
+      });
+      if (prevState && areaById[prevState]) {
+        cascadeStateSelect.value = prevState;
+      }
+    }
+
+    function populateCascadeDistricts(stateId, selectDistId = "") {
+      cascadeDistrictSelect.innerHTML = '<option value="">-- Select District --</option>';
+      if (!stateId) {
+        cascadeDistrictSelect.disabled = true;
+        return;
+      }
+      const districts = allAreas.filter((a) => a.parent === stateId && a.area_type === "DISTRICT");
+      districts.forEach((d) => {
+        const opt = document.createElement("option");
+        opt.value = d.id;
+        opt.textContent = `${d.name} (${d.code})`;
+        cascadeDistrictSelect.appendChild(opt);
+      });
+      cascadeDistrictSelect.disabled = districts.length === 0;
+      if (selectDistId && areaById[selectDistId]) {
+        cascadeDistrictSelect.value = selectDistId;
+      }
+    }
+
+    function populateCascadeBlocks(districtId, selectBlockId = "") {
+      cascadeBlockSelect.innerHTML = '<option value="">-- Select Block / Zone --</option>';
+      if (!districtId) {
+        cascadeBlockSelect.disabled = true;
+        return;
+      }
+      const subAreas = getDescendants(districtId).filter((a) =>
+        ["BLOCK", "ZONE", "WARD"].includes(a.area_type)
+      );
+      subAreas.forEach((b) => {
+        const opt = document.createElement("option");
+        opt.value = b.id;
+        opt.textContent = `${b.name} (${b.area_type} • ${b.code})`;
+        cascadeBlockSelect.appendChild(opt);
+      });
+      cascadeBlockSelect.disabled = subAreas.length === 0;
+      if (selectBlockId && areaById[selectBlockId]) {
+        cascadeBlockSelect.value = selectBlockId;
+      }
+    }
+
+    function syncDropdownsToArea(area) {
+      if (!area) return;
+      const chain = getAncestorsMap(area);
+      const stateNode = chain.find((a) => a.area_type === "STATE");
+      const distNode = chain.find((a) => a.area_type === "DISTRICT");
+      const subNode = ["BLOCK", "ZONE", "WARD"].includes(area.area_type) ? area : null;
+
+      cascadeStateSelect.value = stateNode ? stateNode.id : "";
+      populateCascadeDistricts(stateNode ? stateNode.id : "", distNode ? distNode.id : "");
+      populateCascadeBlocks(distNode ? distNode.id : "", subNode ? subNode.id : "");
+    }
+
+    function areaGeoOrBboxLayer(area, styleOpts) {
+      if (!map || typeof L === "undefined") return null;
+      const feat = geoFeatures[area.id];
+      if (feat && feat.geometry) {
+        return L.geoJSON(feat, { style: () => styleOpts });
+      }
+      if (area.bbox && area.bbox.length === 4) {
+        const [minLon, minLat, maxLon, maxLat] = area.bbox;
+        return L.rectangle([[minLat, minLon], [maxLat, maxLon]], styleOpts);
+      }
+      return null;
+    }
+
+    function renderLeafletPolygons(zoomToSelected = true) {
+      if (!map || !boundaryLayerGroup || !highlightLayerGroup) return;
+      boundaryLayerGroup.clearLayers();
+      highlightLayerGroup.clearLayers();
+
+      const selected = selectedAreaId ? areaById[selectedAreaId] : null;
+      const childIds = selected
+        ? new Set(allAreas.filter((a) => a.parent === selected.id).map((a) => a.id))
+        : new Set();
+
+      // Draw all non-selected areas softly + direct children in teal so user can click into children on map
+      allAreas.forEach((area) => {
+        if (area.id === selectedAreaId) return;
+        const isDirectChild = childIds.has(area.id);
+        const layer = areaGeoOrBboxLayer(area, {
+          color: isDirectChild ? "#0284c7" : "#64748b",
+          weight: isDirectChild ? 2.2 : 1,
+          fillColor: isDirectChild ? "#38bdf8" : "#94a3b8",
+          fillOpacity: isDirectChild ? 0.16 : 0.05,
+        });
+        if (layer) {
+          layer.bindTooltip(`${area.name} (${area.area_type} • ${area.code})`, { sticky: true });
+          layer.on("click", () => handleAreaSelection(area, true));
+          layer.addTo(boundaryLayerGroup);
+        }
+      });
+
+      if (selected) {
+        const hiLayer = areaGeoOrBboxLayer(selected, {
+          color: "#0284c7",
+          weight: 2.8,
+          fillColor: "#38bdf8",
+          fillOpacity: 0.22,
+        });
+        if (hiLayer) {
+          hiLayer.bindTooltip(`Selected: ${selected.full_path}`, { sticky: true });
+          hiLayer.addTo(highlightLayerGroup);
+          if (zoomToSelected) {
+            const bounds = hiLayer.getBounds();
+            if (bounds && bounds.isValid()) {
+              const maxZ = selected.area_type === "STATE" ? 8 : selected.area_type === "DISTRICT" ? 11 : 14;
+              map.fitBounds(bounds, { padding: [28, 28], maxZoom: maxZ, animate: true });
+            }
+          }
+        }
+      }
+    }
+
+    function handleAreaSelection(area, zoomMap = true) {
+      if (!area) return;
+      selectedAreaId = area.id;
+      syncDropdownsToArea(area);
+      renderTree();
+
+      const badge = document.getElementById("selectedAreaBadge");
+      badge.textContent = area.area_type;
+      badge.className = `type-badge type-${area.area_type}`;
+      document.getElementById("canvasLabelPill").textContent = `${area.name} (${area.code})`;
+      document.getElementById("cascadeScopeText").textContent = `${area.full_path} (${area.area_type} • ${area.code})`;
+
+      cutLink.href = `{% url 'ui-tile-cutter' %}?area_id=${area.id}`;
+      cutLink.classList.remove("hidden");
+
+      document.getElementById("metaFullPath").textContent = area.full_path;
+      document.getElementById("metaCodeVersion").textContent = `${area.code} • geometry_version=${area.geometry_version}`;
+      document.getElementById("metaBbox").textContent = area.bbox ? area.bbox.map((v) => Number(v).toFixed(4)).join(", ") : "Not set";
+      document.getElementById("metaGeomStatus").textContent = area.has_geom ? "Synced in PostGIS MultiPolygon (SRID=4326)" : "No polygon stored yet";
+
+      renderLeafletPolygons(zoomMap);
+    }
+
+    function populateParentDropdown(excludeId = null) {
+      const sel = document.getElementById("areaParentInput");
+      const currentVal = sel.value;
+      sel.innerHTML = '<option value="">-- Root (No Parent) --</option>';
+      allAreas
+        .filter((a) => !excludeId || a.id !== excludeId)
+        .forEach((a) => {
+          const opt = document.createElement("option");
+          opt.value = a.id;
+          opt.textContent = `${a.full_path} (${a.area_type})`;
+          sel.appendChild(opt);
+        });
+      sel.value = currentVal;
+    }
+
+    function buildTreeRows(items) {
+      const byParent = {};
+      const byId = {};
+      items.forEach((a) => { byId[a.id] = a; });
+      items.forEach((a) => {
+        const p = a.parent && byId[a.parent] ? a.parent : "__root__";
+        if (!byParent[p]) byParent[p] = [];
+        byParent[p].push(a);
+      });
+
+      const ordered = [];
+      const visited = new Set();
+      function walk(parentKey, depth) {
+        (byParent[parentKey] || []).forEach((node) => {
+          if (visited.has(node.id)) return;
+          visited.add(node.id);
+          ordered.push({ node, depth });
+          walk(node.id, depth + 1);
+        });
+      }
+      walk("__root__", 0);
+      return ordered;
+    }
+
+    function renderTree() {
+      const q = document.getElementById("areaSearchInput").value.trim().toLowerCase();
+      const typeFilter = document.getElementById("areaTypeFilter").value;
+      const filtered = allAreas.filter((a) => {
+        if (typeFilter && a.area_type !== typeFilter) return false;
+        if (q && !a.name.toLowerCase().includes(q) && !a.code.toLowerCase().includes(q) && !(a.full_path || "").toLowerCase().includes(q)) {
+          return false;
+        }
+        return true;
+      });
+
+      const listEl = document.getElementById("hierarchyTreeList");
+      listEl.innerHTML = "";
+      if (!filtered.length) {
+        listEl.innerHTML = '<div style="padding:24px;text-align:center;color:#64748b;font-size:13.5px;">No matching administrative areas found.</div>';
+        return;
+      }
+
+      const rows = buildTreeRows(filtered);
+      rows.forEach(({ node, depth }) => {
+        const div = document.createElement("div");
+        div.className = "tree-node" + (selectedAreaId === node.id ? " active" : "");
+        div.style.marginLeft = `${Math.min(depth, 4) * 16}px`;
+
+        const indentHtml = depth > 0 ? '<span class="indent-guide">&#8627;</span>' : "";
+        const editBtnHtml = canWrite ? `<button type="button" class="mini-btn edit-node-btn">Edit</button>` : "";
+        const delBtnHtml = canDeleteOrPublish ? `<button type="button" class="mini-btn danger del-node-btn">Del</button>` : "";
+
+        div.innerHTML = `
+          <div class="tree-node-left">
+            ${indentHtml}
+            <span class="type-badge type-${node.area_type}">${node.area_type}</span>
+            <div style="min-width:0;">
+              <div class="node-title">${node.name}</div>
+              <div class="node-sub">${node.code} • v${node.geometry_version} ${node.has_geom ? "• PostGIS geom" : ""}</div>
+            </div>
+          </div>
+          <div class="node-actions">
+            ${editBtnHtml}
+            ${delBtnHtml}
+          </div>
+        `;
+
+        div.addEventListener("click", (ev) => {
+          if (ev.target.closest(".edit-node-btn") || ev.target.closest(".del-node-btn")) return;
+          handleAreaSelection(node, true);
+        });
+
+        const editBtn = div.querySelector(".edit-node-btn");
+        if (editBtn) editBtn.addEventListener("click", () => startEditArea(node));
+        const delBtn = div.querySelector(".del-node-btn");
+        if (delBtn) delBtn.addEventListener("click", () => deleteArea(node));
+
+        listEl.appendChild(div);
+      });
+    }
+
+    function resetEditor() {
+      document.getElementById("editAreaId").value = "";
+      document.getElementById("editorTitle").textContent = "Add Administrative Area";
+      document.getElementById("saveAreaBtn").textContent = "Create Administrative Area";
+      document.getElementById("resetEditorBtn").classList.add("hidden");
+      document.getElementById("areaNameInput").value = "";
+      document.getElementById("areaCodeInput").value = "";
+      document.getElementById("areaTypeInput").value = "ZONE";
+      document.getElementById("areaGeoJsonInput").value = "";
+      populateParentDropdown();
+      document.getElementById("areaParentInput").value = selectedAreaId || "";
+    }
+
+    function startEditArea(area) {
+      handleAreaSelection(area, true);
+      document.getElementById("editAreaId").value = area.id;
+      document.getElementById("editorTitle").textContent = `Edit: ${area.name}`;
+      document.getElementById("saveAreaBtn").textContent = "Save Changes";
+      document.getElementById("resetEditorBtn").classList.remove("hidden");
+      document.getElementById("areaNameInput").value = area.name;
+      document.getElementById("areaCodeInput").value = area.code;
+      document.getElementById("areaTypeInput").value = area.area_type;
+      populateParentDropdown(area.id);
+      document.getElementById("areaParentInput").value = area.parent || "";
+      const feat = geoFeatures[area.id];
+      document.getElementById("areaGeoJsonInput").value = feat && feat.geometry ? JSON.stringify(feat.geometry) : "";
+    }
+
+    async function deleteArea(area) {
+      if (!confirm(`Delete "${area.full_path}" (${area.code})? Child areas under it will also be deleted.`)) return;
+      hideAlert(alertBox);
+      const res = await authFetch(`/api/v1/geography/hierarchy/${area.id}/`, { method: "DELETE" });
+      if (!res || !res.ok) {
+        const j = res ? await res.json() : {};
+        showAlert(alertBox, "error", (j.error && j.error.message) || "Failed to delete area.");
+        return;
+      }
+      if (selectedAreaId === area.id) selectedAreaId = null;
+      resetEditor();
+      showAlert(alertBox, "success", `Deleted ${area.name} (${area.code}).`);
+      await loadAll();
+    }
+
+    // Cascading dropdown handlers (State -> District -> Block + Auto Map Zoom)
+    cascadeStateSelect.addEventListener("change", () => {
+      const stateId = cascadeStateSelect.value;
+      if (!stateId) {
+        selectedAreaId = null;
+        populateCascadeDistricts("", "");
+        populateCascadeBlocks("", "");
+        document.getElementById("cascadeScopeText").textContent = "All India (click State, District, or Block)";
+        cutLink.classList.add("hidden");
+        renderTree();
+        renderLeafletPolygons(false);
+        if (map) map.setView([22.5937, 78.9629], 5);
+        return;
+      }
+      const stateArea = areaById[stateId];
+      if (stateArea) handleAreaSelection(stateArea, true);
+    });
+
+    cascadeDistrictSelect.addEventListener("change", () => {
+      const distId = cascadeDistrictSelect.value;
+      const targetId = distId || cascadeStateSelect.value;
+      if (targetId && areaById[targetId]) {
+        handleAreaSelection(areaById[targetId], true);
+      }
+    });
+
+    cascadeBlockSelect.addEventListener("change", () => {
+      const blockId = cascadeBlockSelect.value;
+      const targetId = blockId || cascadeDistrictSelect.value || cascadeStateSelect.value;
+      if (targetId && areaById[targetId]) {
+        handleAreaSelection(areaById[targetId], true);
+      }
+    });
+
+    document.getElementById("resetIndiaZoomBtn").addEventListener("click", () => {
+      selectedAreaId = null;
+      cascadeStateSelect.value = "";
+      populateCascadeDistricts("", "");
+      populateCascadeBlocks("", "");
+      document.getElementById("cascadeScopeText").textContent = "All India (click State, District, or Block)";
+      document.getElementById("selectedAreaBadge").textContent = "India View";
+      document.getElementById("canvasLabelPill").textContent = "All Administrative Boundaries";
+      cutLink.classList.add("hidden");
+      renderTree();
+      renderLeafletPolygons(false);
+      if (map) map.setView([22.5937, 78.9629], 5);
+    });
+
+    function fillGeoJsonFromInputs() {
+      const minLon = parseFloat(document.getElementById("bboxMinLon").value);
+      const minLat = parseFloat(document.getElementById("bboxMinLat").value);
+      const maxLon = parseFloat(document.getElementById("bboxMaxLon").value);
+      const maxLat = parseFloat(document.getElementById("bboxMaxLat").value);
+      if ([minLon, minLat, maxLon, maxLat].some((v) => Number.isNaN(v)) || minLon >= maxLon || minLat >= maxLat) {
+        alert("Enter valid Min/Max Longitude & Latitude where Min < Max.");
+        return;
+      }
+      const gj = {
+        type: "MultiPolygon",
+        coordinates: [[[[minLon, minLat], [maxLon, minLat], [maxLon, maxLat], [minLon, maxLat], [minLon, minLat]]]],
+      };
+      document.getElementById("areaGeoJsonInput").value = JSON.stringify(gj, null, 2);
+    }
+
+    document.getElementById("buildGeoJsonBtn").addEventListener("click", fillGeoJsonFromInputs);
+
+    document.getElementById("useMapBoundsBtn").addEventListener("click", () => {
+      if (!map) return;
+      const b = map.getBounds();
+      document.getElementById("bboxMinLon").value = b.getWest().toFixed(4);
+      document.getElementById("bboxMinLat").value = b.getSouth().toFixed(4);
+      document.getElementById("bboxMaxLon").value = b.getEast().toFixed(4);
+      document.getElementById("bboxMaxLat").value = b.getNorth().toFixed(4);
+      fillGeoJsonFromInputs();
+    });
+
+    document.getElementById("areaForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert(alertBox);
+
+      const editId = document.getElementById("editAreaId").value;
+      const rawGeo = document.getElementById("areaGeoJsonInput").value.trim();
+      let parsedGeo = null;
+      if (rawGeo) {
+        try {
+          parsedGeo = JSON.parse(rawGeo);
+        } catch (err) {
+          showAlert(alertBox, "error", "Boundary GeoJSON must be valid JSON.");
+          return;
+        }
+      }
+
+      const payload = {
+        name: document.getElementById("areaNameInput").value.trim(),
+        code: document.getElementById("areaCodeInput").value.trim(),
+        area_type: document.getElementById("areaTypeInput").value,
+        parent: document.getElementById("areaParentInput").value || null,
+        boundary_geojson: parsedGeo,
+      };
+
+      const url = editId ? `/api/v1/geography/hierarchy/${editId}/` : "/api/v1/geography/hierarchy/";
+      const method = editId ? "PATCH" : "POST";
+      const res = await authFetch(url, { method, body: JSON.stringify(payload) });
+      if (!res) return;
+      const json = await res.json();
+      if (!res.ok) {
+        const msg = (json.error && json.error.message) || "Failed to save administrative area.";
+        const fieldMsg = json.error && json.error.field_errors ? " — " + formatApiError(json.error.field_errors) : "";
+        showAlert(alertBox, "error", msg + fieldMsg);
+        return;
+      }
+
+      selectedAreaId = json.data.id;
+      resetEditor();
+      showAlert(alertBox, "success", `Saved ${json.data.full_path} (${json.data.code}) with PostGIS sync.`);
+      await loadAll();
+    });
+
+    document.getElementById("resetEditorBtn").addEventListener("click", resetEditor);
+    document.getElementById("newAreaModeBtn").addEventListener("click", resetEditor);
+    document.getElementById("areaSearchInput").addEventListener("input", renderTree);
+    document.getElementById("areaTypeFilter").addEventListener("change", renderTree);
+
+    document.getElementById("checkGeoServerBtn").addEventListener("click", async () => {
+      const statusEl = document.getElementById("geoserverStatusText");
+      statusEl.textContent = "Checking GeoServer...";
+      const res = await authFetch("/api/v1/gis/geoserver/status/");
+      if (!res) return;
+      const json = await res.json();
+      if (res.ok && json.data) {
+        statusEl.textContent = `Connected: ${json.data.base_url} (workspace: ${json.data.workspace})`;
+      } else {
+        statusEl.textContent = (json.error && json.error.message) || "GeoServer check failed or restricted.";
+      }
+    });
+
+    document.getElementById("publishGeoServerBtn").addEventListener("click", async () => {
+      hideAlert(alertBox);
+      const res = await authFetch("/api/v1/gis/geoserver/publish/", { method: "POST" });
+      if (!res) return;
+      const json = await res.json();
+      if (res.ok) {
+        showAlert(alertBox, "success", "Published PostGIS layers to GeoServer successfully.");
+      } else {
+        showAlert(alertBox, "error", (json.error && json.error.message) || "GeoServer publish unavailable.");
+      }
+    });
+
+    async function loadAll() {
+      const [hierRes, bndRes] = await Promise.all([
+        authFetch("/api/v1/geography/hierarchy/"),
+        authFetch("/api/v1/gis/boundaries/"),
+      ]);
+      if (hierRes && hierRes.ok) {
+        const hJson = await hierRes.json();
+        allAreas = hJson.data || [];
+      }
+      areaById = {};
+      allAreas.forEach((a) => { areaById[a.id] = a; });
+
+      geoFeatures = {};
+      if (bndRes && bndRes.ok) {
+        const bJson = await bndRes.json();
+        ((bJson.data && bJson.data.features) || []).forEach((f) => {
+          geoFeatures[f.id] = f;
+        });
+      }
+
+      computeStats();
+      populateCascadeStates();
+      populateParentDropdown(document.getElementById("editAreaId").value || null);
+      renderTree();
+
+      if (selectedAreaId && areaById[selectedAreaId]) {
+        handleAreaSelection(areaById[selectedAreaId], true);
+      } else {
+        renderLeafletPolygons(false);
+      }
+    }
+
+    const mapWrapEl = document.getElementById("areaMapWrap");
+    const outerFsBtn = document.getElementById("toggleMapFullscreenBtn");
+    const innerFsBtn = document.getElementById("innerMapFullscreenBtn");
+
+    function updateFsLabels(isFs) {
+      if (outerFsBtn) outerFsBtn.innerHTML = isFs ? "&#10005; Exit Full Screen" : "&#x26F6; Full Screen Map";
+      if (innerFsBtn) innerFsBtn.innerHTML = isFs ? "&#10005; Exit Full Screen" : "&#x26F6; Full Screen";
+      if (map) {
+        setTimeout(() => map.invalidateSize(), 150);
+      }
+    }
+
+    function toggleAreaMapFullscreen() {
+      const isCurrentlyFs = document.fullscreenElement === mapWrapEl || mapWrapEl.classList.contains("is-fullscreen");
+      if (!isCurrentlyFs) {
+        mapWrapEl.classList.add("is-fullscreen");
+        if (mapWrapEl.requestFullscreen) {
+          mapWrapEl.requestFullscreen().catch(() => { });
+        }
+        updateFsLabels(true);
+      } else {
+        mapWrapEl.classList.remove("is-fullscreen");
+        if (document.fullscreenElement && document.exitFullscreen) {
+          document.exitFullscreen().catch(() => { });
+        }
+        updateFsLabels(false);
+      }
+    }
+
+    outerFsBtn.addEventListener("click", toggleAreaMapFullscreen);
+    innerFsBtn.addEventListener("click", toggleAreaMapFullscreen);
+    document.addEventListener("fullscreenchange", () => {
+      const isNativeFs = document.fullscreenElement === mapWrapEl;
+      if (!isNativeFs && mapWrapEl.classList.contains("is-fullscreen")) {
+        mapWrapEl.classList.remove("is-fullscreen");
+      }
+      updateFsLabels(isNativeFs);
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && mapWrapEl.classList.contains("is-fullscreen")) {
+        mapWrapEl.classList.remove("is-fullscreen");
+        updateFsLabels(false);
+      }
+    });
+
+    initMap();
+    loadAll();
+  })();
+</script>
+{% endblock %}

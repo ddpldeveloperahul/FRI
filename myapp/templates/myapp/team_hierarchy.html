@@ -1,0 +1,1205 @@
+{% extends "myapp/base.html" %}
+{% block title %}Team &amp; Survey Hierarchy | FRI Tree Census{% endblock %}
+
+{% block extra_styles %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+<style>
+  .page-shell {
+    align-items: stretch;
+    justify-content: flex-start;
+    padding: 0;
+  }
+
+  .app-layout {
+    width: 100%;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .top-navbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
+  }
+
+  .brand-logo-link {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    text-decoration: none;
+    color: #0f172a;
+  }
+
+  .brand-logo-link:hover {
+    text-decoration: none;
+  }
+
+  .tree-logo-badge {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: linear-gradient(145deg, #0b3b20 0%, #15803d 70%, #0f766e 100%);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 12px rgba(20, 83, 45, 0.25);
+    flex-shrink: 0;
+  }
+
+  .brand-text-wrap {
+    display: grid;
+    line-height: 1.2;
+  }
+
+  .brand-main {
+    font-size: 16.5px;
+    font-weight: 800;
+    color: #0f172a;
+  }
+
+  .brand-sub {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    font-weight: 600;
+  }
+
+  .navbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .nav-auth-link {
+    padding: 7px 14px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: #ffffff;
+    color: #0f172a;
+    text-decoration: none;
+  }
+
+  .nav-auth-link.signup {
+    background: #177838;
+    border-color: #177838;
+    color: #ffffff;
+  }
+
+  .user-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #14532d;
+    text-decoration: none;
+  }
+
+  .role-badge {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #177838;
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+
+  .btn-logout {
+    background: #fef2f2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+    border-radius: 9px;
+    padding: 7px 13px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .workspace-body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 270px 1fr;
+    align-items: start;
+  }
+
+  .sidebar-panel {
+    background: #ffffff;
+    border-right: 1px solid var(--border);
+    min-height: calc(100vh - 63px);
+    padding: 18px 14px 28px;
+    display: grid;
+    gap: 12px;
+    align-content: start;
+    position: sticky;
+    top: 63px;
+  }
+
+  .sidebar-heading {
+    font-size: 11.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.55px;
+    color: var(--text-muted);
+    padding: 0 10px;
+  }
+
+  .sidebar-nav {
+    display: grid;
+    gap: 4px;
+  }
+
+  .side-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #334155;
+    text-decoration: none;
+  }
+
+  .side-link svg {
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
+    color: #177838;
+  }
+
+  .side-link:hover {
+    background: #f0fdf4;
+    color: #14532d;
+    text-decoration: none;
+  }
+
+  .side-link.active {
+    background: linear-gradient(135deg, #14532d 0%, #177838 100%);
+    color: #ffffff;
+    box-shadow: 0 4px 12px rgba(20, 83, 45, 0.22);
+  }
+
+  .side-link.active svg {
+    color: #ffffff;
+  }
+
+  .side-link.cta {
+    background: #ecfdf5;
+    border: 1px solid #86efac;
+    color: #15803d;
+    font-weight: 700;
+  }
+
+  .hier-main {
+    padding: 20px 24px 40px;
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+  }
+
+  .hero-header {
+    background: linear-gradient(135deg, #0b3b20 0%, #14532d 62%, #0f766e 100%);
+    color: #ffffff;
+    border-radius: 18px;
+    padding: 18px 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    box-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
+  }
+
+  .hero-header h1 {
+    margin: 0 0 4px;
+    font-size: 20px;
+  }
+
+  .hero-header p {
+    margin: 0;
+    font-size: 12.5px;
+    color: rgba(255, 255, 255, 0.86);
+  }
+
+  .breadcrumb-bar {
+    background: #ffffff;
+    border: 1px solid #bbf7d0;
+    border-radius: 14px;
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 13.5px;
+    color: #14532d;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.03);
+  }
+
+  .crumb-btn {
+    border: none;
+    background: #f0fdf4;
+    color: #15803d;
+    font-weight: 700;
+    font-size: 13px;
+    cursor: pointer;
+    padding: 5px 11px;
+    border-radius: 999px;
+  }
+
+  .crumb-btn:hover {
+    background: #dcfce7;
+  }
+
+  .crumb-btn.current {
+    background: #177838;
+    color: #ffffff;
+    cursor: default;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 20px 22px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+    display: grid;
+    gap: 16px;
+  }
+
+  .toolbar-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .search-input {
+    width: 240px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid #cbd5e1;
+    font-size: 13.5px;
+  }
+
+  .node-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 14px;
+  }
+
+  .node-card {
+    border: 1px solid #e2e8f0;
+    border-radius: 16px;
+    padding: 16px 18px;
+    background: #ffffff;
+    display: grid;
+    gap: 12px;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.035);
+    transition: transform 0.12s, border-color 0.15s, box-shadow 0.15s;
+  }
+
+  .node-card:hover {
+    transform: translateY(-2px);
+    border-color: #16a34a;
+    box-shadow: 0 10px 22px rgba(22, 163, 74, 0.1);
+  }
+
+  .node-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .node-identity {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+  }
+
+  .avatar-pill {
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    background: linear-gradient(145deg, #14532d 0%, #15803d 75%, #0f766e 100%);
+    color: #ffffff;
+    font-size: 15px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .pill {
+    display: inline-block;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+
+  .pill-green {
+    background: #dcfce7;
+    color: #166534;
+  }
+
+  .pill-blue {
+    background: #dbeafe;
+    color: #1e40af;
+  }
+
+  .pill-amber {
+    background: #fef3c7;
+    color: #92400e;
+  }
+
+  .pill-red {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+
+  .card-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 8px;
+    border-top: 1px solid #f1f5f9;
+  }
+
+  .btn-sm {
+    padding: 7px 12px;
+    border-radius: 9px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .btn-sm:hover {
+    background: #f8fafc;
+  }
+
+  .btn-sm.green {
+    background: #177838;
+    border-color: #177838;
+    color: #ffffff;
+  }
+
+  .btn-sm.green:hover {
+    background: #146630;
+  }
+
+  .btn-sm.danger {
+    color: #b91c1c;
+    border-color: #fecaca;
+    background: #fef2f2;
+  }
+
+  .btn-sm.danger:hover {
+    background: #fee2e2;
+  }
+
+  .detail-layout {
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 16px;
+    align-items: start;
+  }
+
+  .detail-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 10px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 14px;
+    font-size: 13px;
+  }
+
+  .detail-map-wrap {
+    position: relative;
+    height: 290px;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid #cbd5e1;
+    background: #e8efe7;
+  }
+
+  .photo-row {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .photo-row img {
+    width: 96px;
+    height: 96px;
+    object-fit: cover;
+    border-radius: 10px;
+    border: 1px solid #cbd5e1;
+  }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 1000;
+  }
+
+  .modal-card {
+    width: 100%;
+    max-width: 500px;
+    background: #ffffff;
+    border-radius: 18px;
+    padding: 22px;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+    display: grid;
+    gap: 14px;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  @media (max-width: 980px) {
+    .workspace-body {
+      grid-template-columns: 1fr;
+    }
+
+    .sidebar-panel {
+      position: static;
+      min-height: auto;
+      border-right: none;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .sidebar-nav {
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    }
+
+    .detail-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="app-layout">
+  <header class="top-navbar">
+    <a href="{% url 'ui-dashboard' %}" class="brand-logo-link">
+      <span class="tree-logo-badge" aria-hidden="true">
+        <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+          stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="12 2 6 10 10 10 5 17 19 17 14 10 18 10 12 2"></polygon>
+          <line x1="12" y1="17" x2="12" y2="22"></line>
+          <line x1="8" y1="22" x2="16" y2="22"></line>
+        </svg>
+      </span>
+      <span class="brand-text-wrap">
+        <span class="brand-main">FRI Tree Census</span>
+        <span class="brand-sub">GIS &amp; Analytics Platform</span>
+      </span>
+    </a>
+
+    <div class="navbar-right">
+      <div id="navGuestActions" style="display:flex;align-items:center;gap:10px;">
+        <a href="{% url 'ui-login' %}" class="nav-auth-link">Login</a>
+        <a href="{% url 'ui-signup' %}" class="nav-auth-link signup">Sign Up</a>
+      </div>
+      <div id="navAuthActions" class="hidden" style="display:flex;align-items:center;gap:10px;">
+        <a href="{% url 'ui-profile' %}" class="user-chip">
+          <span id="headerUsername">User</span>
+          <span id="headerRole" class="role-badge">surveyor</span>
+        </a>
+        <button type="button" id="logoutBtn" class="btn-logout">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="workspace-body">
+    {% include "myapp/_sidebar.html" with active_nav="team" %}
+
+    <main class="hier-main">
+      <section class="hero-header">
+        <div>
+          <h1>Team &amp; Survey Hierarchy Drilldown</h1>
+          <p id="roleSubtitle">Loading role hierarchy...</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a href="{% url 'ui-gis-map' %}"
+            style="background:rgba(255,255,255,0.16);color:#fff;border:1px solid rgba(255,255,255,0.3);padding:8px 14px;border-radius:10px;font-size:12.5px;font-weight:700;">Live
+            GIS Map</a>
+        </div>
+      </section>
+
+      <div id="hierAlert" class="alert" role="alert"></div>
+
+      <!-- Interactive Breadcrumb Bar -->
+      <div class="breadcrumb-bar" id="breadcrumbBar"></div>
+
+      <!-- Level 1: All Supervisors (Admin Only) -->
+      <section class="card hidden" id="supervisorsSection">
+        <div class="toolbar-row">
+          <div>
+            <h2 style="margin:0;font-size:18px;">All Supervisors</h2>
+            <div style="font-size:12.5px;color:var(--text-muted);">
+              Click a supervisor to view surveyors under them, or add/edit/delete supervisors.
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="supSearchInput" class="search-input" type="text" placeholder="Search supervisor..." />
+            <button type="button" id="addSupervisorBtn" class="btn-sm green" style="padding:9px 14px;font-size:13px;">+
+              Add Supervisor</button>
+          </div>
+        </div>
+        <div class="node-grid" id="supervisorsGrid"></div>
+      </section>
+
+      <!-- Level 2: Surveyors under Supervisor -->
+      <section class="card hidden" id="surveyorsSection">
+        <div class="toolbar-row">
+          <div>
+            <h2 style="margin:0;font-size:18px;" id="surveyorsHeading">Surveyors</h2>
+            <div style="font-size:12.5px;color:var(--text-muted);">
+              Click any surveyor to inspect all tree surveys submitted by them.
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="srvSearchInput" class="search-input" type="text" placeholder="Search surveyor..." />
+            <button type="button" id="addSurveyorBtn" class="btn-sm green" style="padding:9px 14px;font-size:13px;">+
+              Add Surveyor</button>
+          </div>
+        </div>
+        <div class="node-grid" id="surveyorsGrid"></div>
+      </section>
+
+      <!-- Level 3: Tree Surveys by Surveyor -->
+      <section class="card hidden" id="surveysSection">
+        <div class="toolbar-row">
+          <div>
+            <h2 style="margin:0;font-size:18px;" id="surveysHeading">Submitted Tree Surveys</h2>
+            <div style="font-size:12.5px;color:var(--text-muted);">
+              Click any survey record to view complete details, free map location, and photos.
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="treeSearchInput" class="search-input" type="text" placeholder="Search tag, species, area..." />
+            <select id="treeHealthFilter" style="width:auto;padding:8px 10px;font-size:13px;">
+              <option value="">All Health</option>
+              <option value="Healthy">Healthy</option>
+              <option value="Moderate">Moderate</option>
+              <option value="Poor">Poor</option>
+              <option value="Dead">Dead</option>
+            </select>
+          </div>
+        </div>
+        <div class="node-grid" id="surveysGrid"></div>
+      </section>
+
+      <!-- Level 4: Full Survey Detail Inspector with Free Map -->
+      <section class="card hidden" id="surveyDetailSection">
+        <div class="toolbar-row">
+          <div>
+            <h2 style="margin:0;font-size:18.5px;" id="detailTitle">Survey Detail</h2>
+            <div style="font-size:12.5px;color:var(--text-muted);" id="detailSubtitle">-</div>
+          </div>
+          <button type="button" id="closeDetailBtn" class="btn-sm">&larr; Back to Surveys</button>
+        </div>
+
+        <div class="detail-layout">
+          <div style="display:grid;gap:12px;">
+            <div class="detail-grid" id="surveyDetailGrid"></div>
+            <div id="surveyDetailPhotos" class="photo-row"></div>
+            <div id="surveyDetailDecisions" style="display:grid;gap:6px;"></div>
+          </div>
+          <div class="detail-map-wrap">
+            <div id="detailLeafletMap" style="width:100%;height:100%;"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Add / Edit User Modal -->
+<div id="userModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <h3 style="margin:0;font-size:17px;" id="userModalTitle">Add Supervisor</h3>
+      <button type="button" id="closeUserModalBtn"
+        style="border:none;background:transparent;font-size:22px;cursor:pointer;">&times;</button>
+    </div>
+    <form id="hierUserForm" class="field-grid" novalidate>
+      <input type="hidden" id="modalMode" value="supervisor" />
+      <input type="hidden" id="modalEditId" value="" />
+      <div class="field">
+        <label for="mUsername">Username</label>
+        <input id="mUsername" type="text" required />
+      </div>
+      <div class="field" id="mEmailWrap">
+        <label for="mEmail">Email</label>
+        <input id="mEmail" type="email" required />
+      </div>
+      <div class="field">
+        <label for="mMobile">Mobile Number</label>
+        <input id="mMobile" type="text" required />
+      </div>
+      <div class="field-row-2">
+        <div class="field">
+          <label for="mFirstName">First Name</label>
+          <input id="mFirstName" type="text" />
+        </div>
+        <div class="field">
+          <label for="mLastName">Last Name</label>
+          <input id="mLastName" type="text" />
+        </div>
+      </div>
+      <div class="field-row-2">
+        <div class="field">
+          <label for="mPassword">Password</label>
+          <input id="mPassword" type="password" placeholder="Optional when editing" />
+        </div>
+        <div class="field">
+          <label for="mActive">Active</label>
+          <select id="mActive">
+            <option value="true">Active</option>
+            <option value="false">Inactive</option>
+          </select>
+        </div>
+      </div>
+      <button type="submit" id="mSubmitBtn" class="btn-primary">Save</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+{% include "myapp/_free_map_script.html" %}
+<script>
+  (function () {
+    const loginUrl = "{% url 'ui-login' %}";
+    const guestActions = document.getElementById("navGuestActions");
+    const authActions = document.getElementById("navAuthActions");
+
+    function syncNavbarAuthState() {
+      const isLoggedIn = Boolean(getAccessToken());
+      if (guestActions) guestActions.classList.toggle("hidden", isLoggedIn);
+      if (authActions) authActions.classList.toggle("hidden", !isLoggedIn);
+      return isLoggedIn;
+    }
+
+    if (!syncNavbarAuthState()) {
+      window.location.replace(loginUrl);
+      return;
+    }
+
+    const cachedUser = JSON.parse(localStorage.getItem(AUTH_STORAGE_KEYS.user) || "{}");
+    const role = (cachedUser.role || "surveyor").toLowerCase();
+    const isAdmin = role === "admin" || role === "superadmin" || !!cachedUser.is_superuser;
+    const isSupervisor = role === "supervisor" && !isAdmin;
+
+    document.getElementById("headerUsername").textContent = cachedUser.username || "User";
+    document.getElementById("headerRole").textContent = (cachedUser.is_superuser || cachedUser.role === "superadmin") ? "admin" : (cachedUser.role || "surveyor");
+
+    const alertBox = document.getElementById("hierAlert");
+    const state = {
+      view: isAdmin ? "supervisors" : (isSupervisor ? "surveyors" : "surveys"),
+      selectedSupervisor: isSupervisor ? { id: cachedUser.id, username: cachedUser.username || cachedUser.email } : null,
+      selectedSurveyor: (!isAdmin && !isSupervisor) ? { id: cachedUser.id, username: cachedUser.username || cachedUser.email } : null,
+      selectedSurvey: null,
+    };
+
+    let detailMap = null;
+    let detailMarker = null;
+
+    function getInitials(name) {
+      return (name || "U").trim().split(/\s+/).slice(0, 2).map((p) => p[0] ? p[0].toUpperCase() : "").join("") || "U";
+    }
+
+    async function refreshAccessToken() {
+      const refresh = getRefreshToken();
+      if (!refresh) return false;
+      const res = await fetch("/api/auth/token/refresh/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data.access) localStorage.setItem(AUTH_STORAGE_KEYS.access, data.access);
+      if (data.refresh) localStorage.setItem(AUTH_STORAGE_KEYS.refresh, data.refresh);
+      return true;
+    }
+
+    async function authFetch(url, options = {}) {
+      const headers = {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+        Authorization: `Bearer ${getAccessToken()}`,
+      };
+      let res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        const ok = await refreshAccessToken();
+        if (!ok) {
+          clearAuthSession();
+          window.location.replace(loginUrl);
+          return null;
+        }
+        headers.Authorization = `Bearer ${getAccessToken()}`;
+        res = await fetch(url, { ...options, headers });
+      }
+      return res;
+    }
+
+    function updateSubtitle() {
+      const sub = document.getElementById("roleSubtitle");
+      if (isAdmin) {
+        sub.textContent = "Admin Scope: Supervisors -> Surveyors -> Tree Surveys -> Survey Detail";
+      } else if (isSupervisor) {
+        sub.textContent = `Supervisor Scope (${cachedUser.username || cachedUser.email}): My Surveyors -> Tree Surveys -> Survey Detail`;
+      } else {
+        sub.textContent = `Surveyor Scope (${cachedUser.username || cachedUser.email}): My Submitted Surveys -> Survey Detail`;
+      }
+    }
+
+    function renderBreadcrumbs() {
+      const bar = document.getElementById("breadcrumbBar");
+      bar.innerHTML = "";
+      const crumbs = [];
+      if (isAdmin) {
+        crumbs.push({
+          label: "All Supervisors",
+          action: () => {
+            state.selectedSupervisor = null;
+            state.selectedSurveyor = null;
+            state.selectedSurvey = null;
+            setView("supervisors");
+          },
+        });
+      }
+      if (isAdmin && state.selectedSupervisor) {
+        crumbs.push({
+          label: `Supervisor: ${state.selectedSupervisor.username}`,
+          action: () => {
+            state.selectedSurveyor = null;
+            state.selectedSurvey = null;
+            setView("surveyors");
+          },
+        });
+      } else if (isSupervisor) {
+        crumbs.push({
+          label: "My Team Surveyors",
+          action: () => {
+            state.selectedSurveyor = null;
+            state.selectedSurvey = null;
+            setView("surveyors");
+          },
+        });
+      }
+      if (state.selectedSurveyor && (isAdmin || isSupervisor)) {
+        crumbs.push({
+          label: `Surveyor: ${state.selectedSurveyor.username}`,
+          action: () => {
+            state.selectedSurvey = null;
+            setView("surveys");
+          },
+        });
+      } else if (!isAdmin && !isSupervisor) {
+        crumbs.push({
+          label: "My Submitted Surveys",
+          action: () => {
+            state.selectedSurvey = null;
+            setView("surveys");
+          },
+        });
+      }
+      if (state.selectedSurvey) {
+        crumbs.push({ label: `Survey: ${state.selectedSurvey.tree_tag_id}`, action: null });
+      }
+
+      crumbs.forEach((c, idx) => {
+        if (idx > 0) {
+          const sep = document.createElement("span");
+          sep.innerHTML = "&rsaquo;";
+          bar.appendChild(sep);
+        }
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const isLast = idx === crumbs.length - 1;
+        btn.className = "crumb-btn" + (isLast ? " current" : "");
+        btn.textContent = c.label;
+        if (!isLast && c.action) btn.addEventListener("click", c.action);
+        bar.appendChild(btn);
+      });
+    }
+
+    function setView(viewName) {
+      state.view = viewName;
+      document.getElementById("supervisorsSection").classList.toggle("hidden", viewName !== "supervisors");
+      document.getElementById("surveyorsSection").classList.toggle("hidden", viewName !== "surveyors");
+      document.getElementById("surveysSection").classList.toggle("hidden", viewName !== "surveys");
+      document.getElementById("surveyDetailSection").classList.toggle("hidden", viewName !== "detail");
+      renderBreadcrumbs();
+      if (viewName === "supervisors") loadSupervisors();
+      if (viewName === "surveyors") loadSurveyors();
+      if (viewName === "surveys") loadSurveys();
+    }
+
+    const userModal = document.getElementById("userModal");
+    function openUserModal(mode, existing = null) {
+      document.getElementById("modalMode").value = mode;
+      document.getElementById("modalEditId").value = existing ? existing.id : "";
+      document.getElementById("userModalTitle").textContent = existing
+        ? `Edit ${mode === "supervisor" ? "Supervisor" : "Surveyor"}: ${existing.username}`
+        : `Add ${mode === "supervisor" ? "Supervisor" : "Surveyor"}`;
+      document.getElementById("mEmailWrap").classList.toggle("hidden", !!existing);
+      document.getElementById("mUsername").value = existing ? existing.username : "";
+      document.getElementById("mEmail").value = existing ? existing.email : "";
+      document.getElementById("mMobile").value = existing ? existing.mobile_number : "";
+      document.getElementById("mFirstName").value = existing ? (existing.first_name || "") : "";
+      document.getElementById("mLastName").value = existing ? (existing.last_name || "") : "";
+      document.getElementById("mPassword").value = "";
+      document.getElementById("mActive").value = existing && existing.is_active === false ? "false" : "true";
+      userModal.classList.remove("hidden");
+    }
+
+    document.getElementById("closeUserModalBtn").addEventListener("click", () => userModal.classList.add("hidden"));
+    document.getElementById("addSupervisorBtn").addEventListener("click", () => openUserModal("supervisor", null));
+    document.getElementById("addSurveyorBtn").addEventListener("click", () => openUserModal("surveyor", null));
+
+    document.getElementById("hierUserForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert(alertBox);
+      const mode = document.getElementById("modalMode").value;
+      const editId = document.getElementById("modalEditId").value;
+      const payload = {
+        username: document.getElementById("mUsername").value.trim(),
+        mobile_number: document.getElementById("mMobile").value.trim(),
+        first_name: document.getElementById("mFirstName").value.trim(),
+        last_name: document.getElementById("mLastName").value.trim(),
+        is_active: document.getElementById("mActive").value === "true",
+      };
+      const pw = document.getElementById("mPassword").value;
+      if (pw) payload.password = pw;
+      if (!editId) {
+        payload.email = document.getElementById("mEmail").value.trim();
+        if (mode === "surveyor" && state.selectedSupervisor) {
+          payload.supervisor_id = state.selectedSupervisor.id;
+        }
+      }
+
+      const base = mode === "supervisor" ? "/api/v1/hierarchy/supervisors/" : "/api/v1/hierarchy/surveyors/";
+      const url = editId ? `${base}${editId}/` : base;
+      const method = editId ? "PATCH" : "POST";
+
+      const res = await authFetch(url, { method, body: JSON.stringify(payload) });
+      if (!res) return;
+      const json = await res.json();
+      if (!res.ok) {
+        const msg = (json.error && json.error.message) || "Failed to save user.";
+        const fieldMsg = json.error && json.error.field_errors ? " — " + formatApiError(json.error.field_errors) : "";
+        showAlert(alertBox, "error", msg + fieldMsg);
+        return;
+      }
+      userModal.classList.add("hidden");
+      showAlert(alertBox, "success", `Saved ${mode}: ${json.data.username} (${json.data.email}).`);
+      if (mode === "supervisor") loadSupervisors();
+      else loadSurveyors();
+    });
+
+    async function loadSupervisors() {
+      const q = document.getElementById("supSearchInput").value.trim();
+      const qs = q ? `?search=${encodeURIComponent(q)}` : "";
+      const res = await authFetch(`/api/v1/hierarchy/supervisors/${qs}`);
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const list = (json.data && json.data.results) || [];
+      const grid = document.getElementById("supervisorsGrid");
+      grid.innerHTML = "";
+      if (!list.length) {
+        grid.innerHTML = '<div style="padding:20px;color:#64748b;">No supervisors found. Click "+ Add Supervisor" to create one.</div>';
+        return;
+      }
+
+      list.forEach((sup) => {
+        const card = document.createElement("div");
+        card.className = "node-card";
+        card.innerHTML = `
+          <div class="node-head">
+            <div class="node-identity">
+              <span class="avatar-pill">${getInitials(sup.username)}</span>
+              <div style="min-width:0;">
+                <strong style="font-size:15.5px;">${sup.username}</strong>
+                <div style="font-size:12px;color:#475569;word-break:break-all;">${sup.email} • ${sup.mobile_number}</div>
+              </div>
+            </div>
+            <span class="pill ${sup.is_active ? "pill-green" : "pill-red"}">${sup.is_active ? "Active" : "Inactive"}</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <span class="pill pill-blue">${sup.surveyor_count} Surveyors</span>
+            <span class="pill pill-green">${sup.survey_count} Surveys</span>
+          </div>
+          <div class="card-actions">
+            <button type="button" class="btn-sm green view-srv-btn">View Surveyors &rarr;</button>
+            <button type="button" class="btn-sm edit-sup-btn">Edit</button>
+            <button type="button" class="btn-sm danger del-sup-btn">Delete</button>
+          </div>
+        `;
+        card.querySelector(".view-srv-btn").addEventListener("click", () => {
+          state.selectedSupervisor = sup;
+          setView("surveyors");
+        });
+        card.querySelector(".edit-sup-btn").addEventListener("click", () => openUserModal("supervisor", sup));
+        card.querySelector(".del-sup-btn").addEventListener("click", async () => {
+          if (!confirm(`Delete supervisor "${sup.username}" (${sup.email})?`)) return;
+          const dr = await authFetch(`/api/v1/hierarchy/supervisors/${sup.id}/`, { method: "DELETE" });
+          if (dr && dr.ok) {
+            showAlert(alertBox, "success", `Deleted supervisor ${sup.username}.`);
+            loadSupervisors();
+          }
+        });
+        grid.appendChild(card);
+      });
+    }
+
+    async function loadSurveyors() {
+      const supId = state.selectedSupervisor ? state.selectedSupervisor.id : "";
+      document.getElementById("surveyorsHeading").textContent = state.selectedSupervisor
+        ? `Surveyors under ${state.selectedSupervisor.username}`
+        : "Team Surveyors";
+      const params = new URLSearchParams();
+      if (isAdmin && supId) params.set("supervisor_id", supId);
+      const q = document.getElementById("srvSearchInput").value.trim();
+      if (q) params.set("search", q);
+
+      const res = await authFetch(`/api/v1/hierarchy/surveyors/?${params.toString()}`);
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const list = (json.data && json.data.results) || [];
+      const grid = document.getElementById("surveyorsGrid");
+      grid.innerHTML = "";
+      if (!list.length) {
+        grid.innerHTML = '<div style="padding:20px;color:#64748b;">No surveyors assigned under this supervisor yet.</div>';
+        return;
+      }
+
+      list.forEach((srv) => {
+        const card = document.createElement("div");
+        card.className = "node-card";
+        card.innerHTML = `
+          <div class="node-head">
+            <div class="node-identity">
+              <span class="avatar-pill">${getInitials(srv.username)}</span>
+              <div style="min-width:0;">
+                <strong style="font-size:15.5px;">${srv.username}</strong>
+                <div style="font-size:12px;color:#475569;word-break:break-all;">${srv.email} • ${srv.mobile_number}</div>
+              </div>
+            </div>
+            <span class="pill ${srv.is_active ? "pill-green" : "pill-red"}">${srv.is_active ? "Active" : "Inactive"}</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <span class="pill pill-blue">${srv.survey_count} Total Surveys</span>
+            <span class="pill pill-green">${srv.approved_count} Approved</span>
+            <span class="pill pill-amber">${srv.pending_count} Pending</span>
+          </div>
+          <div class="card-actions">
+            <button type="button" class="btn-sm green view-trees-btn">View Surveys &rarr;</button>
+            <button type="button" class="btn-sm edit-srv-btn">Edit</button>
+            <button type="button" class="btn-sm danger del-srv-btn">Delete</button>
+          </div>
+        `;
+        card.querySelector(".view-trees-btn").addEventListener("click", () => {
+          state.selectedSurveyor = srv;
+          setView("surveys");
+        });
+        card.querySelector(".edit-srv-btn").addEventListener("click", () => openUserModal("surveyor", srv));
+        card.querySelector(".del-srv-btn").addEventListener("click", async () => {
+          if (!confirm(`Delete surveyor "${srv.username}" (${srv.email})?`)) return;
+          const dr = await authFetch(`/api/v1/hierarchy/surveyors/${srv.id}/`, { method: "DELETE" });
+          if (dr && dr.ok) {
+            showAlert(alertBox, "success", `Deleted surveyor ${srv.username}.`);
+            loadSurveyors();
+          }
+        });
+        grid.appendChild(card);
+      });
+    }
+
+    async function loadSurveys() {
+      const params = new URLSearchParams();
+      if ((isAdmin || isSupervisor) && state.selectedSurveyor) {
+        params.set("surveyor_id", state.selectedSurveyor.id);
+      }
+      const q = document.getElementById("treeSearchInput").value.trim();
+      const h = document.getElementById("treeHealthFilter").value;
+      if (q) params.set("search", q);
+      if (h) params.set("health_status", h);
+
+      document.getElementById("surveysHeading").textContent = (isAdmin || isSupervisor) && state.selectedSurveyor
+        ? `Tree Surveys by ${state.selectedSurveyor.username}`
+        : "My Submitted Tree Surveys";
+
+      const res = await authFetch(`/api/v1/hierarchy/surveys/?${params.toString()}`);
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const list = (json.data && json.data.results) || [];
+      const grid = document.getElementById("surveysGrid");
+      grid.innerHTML = "";
+      if (!list.length) {
+        grid.innerHTML = '<div style="padding:20px;color:#64748b;">No surveys found for this selection.</div>';
+        return;
+      }
+
+      list.forEach((t) => {
+        const card = document.createElement("div");
+        card.className = "node-card";
+        card.innerHTML = `
+          <div class="node-head">
+            <div>
+              <strong style="font-size:15px;">${t.tree_tag_id} (#${t.tree_number})</strong>
+              <div style="font-size:12.5px;color:#15803d;font-weight:600;">${t.species_display}</div>
+            </div>
+            <span class="pill pill-green">${t.health_status}</span>
+          </div>
+          <div style="font-size:12.5px;color:#475569;">
+            Height: ${t.height_m || "-"}m • Girth: ${t.trunk_girth_cm || "-"}cm • Approval: <strong>${t.approval_status}</strong>
+          </div>
+          <div style="font-size:12px;color:#64748b;">
+            Area: ${t.offline_area_name || "-"} • GPS: ${t.latitude}, ${t.longitude}
+          </div>
+          <div class="card-actions">
+            <button type="button" class="btn-sm green inspect-survey-btn">Check Full Details &rarr;</button>
+          </div>
+        `;
+        card.querySelector(".inspect-survey-btn").addEventListener("click", () => loadSurveyDetail(t.id));
+        grid.appendChild(card);
+      });
+    }
+
+    async function loadSurveyDetail(surveyId) {
+      const res = await authFetch(`/api/v1/hierarchy/surveys/${surveyId}/`);
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const t = json.data && json.data.survey;
+      if (!t) return;
+
+      state.selectedSurvey = t;
+      setView("detail");
+
+      document.getElementById("detailTitle").textContent = `${t.tree_tag_id} (#${t.tree_number}) — ${t.species_display}`;
+      document.getElementById("detailSubtitle").textContent = `Survey ID: ${t.survey_code} • Surveyor: ${t.surveyor_username} (${t.surveyor_email})`;
+
+      document.getElementById("surveyDetailGrid").innerHTML = `
+        <div><strong>Survey Type:</strong> ${t.survey_type}</div>
+        <div><strong>Approval Status:</strong> ${t.approval_status} (v${t.version})</div>
+        <div><strong>Health Status:</strong> ${t.health_status}</div>
+        <div><strong>Health Notes:</strong> ${t.health_notes || "-"}</div>
+        <div><strong>Height:</strong> ${t.height_m || "-"} m</div>
+        <div><strong>Trunk Girth:</strong> ${t.trunk_girth_cm || "-"} cm</div>
+        <div><strong>Canopy Spread:</strong> ${t.canopy_spread || "-"}</div>
+        <div><strong>Latitude / Longitude:</strong> ${t.latitude}, ${t.longitude}</div>
+        <div><strong>Altitude:</strong> ${t.altitude_m || "-"} m</div>
+        <div><strong>GPS Accuracy:</strong> ${t.horizontal_accuracy_m || "-"} m (${t.coordinate_quality_status})</div>
+        <div><strong>Offline Area:</strong> ${t.offline_area_name || "-"}</div>
+        <div><strong>Physically Marked:</strong> ${t.is_physically_marked ? "Yes" : "No"}</div>
+        <div><strong>Remarks:</strong> ${t.remarks || "-"}</div>
+        <div><strong>Other Details:</strong> ${t.other_details || "-"}</div>
+      `;
+
+      const photosBox = document.getElementById("surveyDetailPhotos");
+      photosBox.innerHTML = (t.photos || [])
+        .filter((p) => p.file_url)
+        .map((p) => `<img src="${p.file_url}" alt="${p.original_filename}" />`)
+        .join("") || '<span style="font-size:12.5px;color:#64748b;">No photos attached.</span>';
+
+      const decBox = document.getElementById("surveyDetailDecisions");
+      decBox.innerHTML = (t.validation_decisions || []).length
+        ? (t.validation_decisions || [])
+          .map(
+            (d) => `<div style="font-size:12.5px;background:#f8fafc;border:1px solid #e2e8f0;padding:8px 10px;border-radius:8px;">
+                Rev ${d.revision}: <strong>${d.decision}</strong> by ${d.reviewer_username} — ${d.reason || "No remarks"}
+              </div>`
+          )
+          .join("")
+        : '<span style="font-size:12.5px;color:#64748b;">No supervisor validation decisions recorded yet.</span>';
+
+      const lat = parseFloat(t.latitude) || 28.6315;
+      const lon = parseFloat(t.longitude) || 77.2167;
+      if (!detailMap) {
+        detailMap = createFreeMap("detailLeafletMap", { center: [lat, lon], zoom: 16 });
+        if (detailMap) {
+          detailMarker = L.circleMarker([lat, lon], {
+            radius: 9,
+            color: "#ffffff",
+            weight: 2.5,
+            fillColor: "#0284c7",
+            fillOpacity: 0.95,
+          }).addTo(detailMap);
+        }
+      } else {
+        setTimeout(() => {
+          detailMap.invalidateSize();
+          detailMap.setView([lat, lon], 16);
+          if (detailMarker) detailMarker.setLatLng([lat, lon]);
+        }, 120);
+      }
+    }
+
+    document.getElementById("closeDetailBtn").addEventListener("click", () => {
+      state.selectedSurvey = null;
+      setView("surveys");
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      const refresh = getRefreshToken();
+      if (refresh) {
+        try {
+          await authFetch("/api/auth/logout/", { method: "POST", body: JSON.stringify({ refresh }) });
+        } catch (err) { }
+      }
+      clearAuthSession();
+      window.location.href = `${loginUrl}?logged_out=1`;
+    });
+
+    document.getElementById("supSearchInput").addEventListener("input", loadSupervisors);
+    document.getElementById("srvSearchInput").addEventListener("input", loadSurveyors);
+    document.getElementById("treeSearchInput").addEventListener("input", loadSurveys);
+    document.getElementById("treeHealthFilter").addEventListener("change", loadSurveys);
+
+    updateSubtitle();
+    setView(state.view);
+  })();
+</script>
+{% endblock %}

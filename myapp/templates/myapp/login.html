@@ -1,0 +1,144 @@
+{% extends "myapp/base.html" %}
+{% block title %}Login | FRI Tree Census{% endblock %}
+
+{% block content %}
+<div class="auth-wrapper">
+  <aside class="brand-panel">
+    <div>
+      <div class="brand-badge">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 22v-7"></path>
+          <path d="M17 15a5 5 0 0 0-10 0Z"></path>
+          <path d="M15 10a3 3 0 0 0-6 0Z"></path>
+        </svg>
+        FRI Tree Census Portal
+      </div>
+      <h1 class="brand-title">GIS-Based Tree Census Management System</h1>
+      <p class="brand-subtitle">
+        Secure JWT-authenticated access for field surveyors, supervisors, and administrators.
+      </p>
+      <ul class="brand-highlights">
+        <li><span class="brand-dot"></span>Sign in with your registered email &amp; password</li>
+        <li><span class="brand-dot"></span>Role-based access (Admin, Supervisor, Surveyor)</li>
+        <li><span class="brand-dot"></span>Instant 6-digit email OTP password recovery</li>
+      </ul>
+    </div>
+    <div class="brand-footer">
+      Forest Research Institute &amp; Delhi Forest Department
+    </div>
+  </aside>
+
+  <main class="form-panel">
+    <div class="auth-tabs" role="tablist">
+      <a href="{% url 'ui-login' %}" class="auth-tab active" aria-current="page">Login</a>
+      <a href="{% url 'ui-signup' %}" class="auth-tab">Sign Up</a>
+    </div>
+
+    <h2 class="form-heading">Welcome back</h2>
+    <p class="form-subheading">Enter your email and password to access your account.</p>
+
+    <div id="loginAlert" class="alert" role="alert"></div>
+
+    <form id="loginForm" class="field-grid" novalidate>
+      <div class="field">
+        <label for="loginEmail">Email Address</label>
+        <input
+          id="loginEmail"
+          name="email"
+          type="email"
+          autocomplete="email"
+          placeholder="you@example.com"
+          required
+        />
+      </div>
+
+      <div class="field">
+        <label for="loginPassword">Password</label>
+        <div class="input-wrap">
+          <input
+            id="loginPassword"
+            name="password"
+            type="password"
+            class="has-toggle"
+            autocomplete="current-password"
+            placeholder="Enter your password"
+            required
+          />
+          <button type="button" class="toggle-pw" data-toggle-password="loginPassword">Show</button>
+        </div>
+      </div>
+
+      <div class="row-between">
+        <span></span>
+        <a href="{% url 'ui-forgot-password' %}">Forgot password?</a>
+      </div>
+
+      <button type="submit" id="loginSubmitBtn" class="btn-primary">Sign In</button>
+    </form>
+
+    <p class="bottom-link">
+      Don't have an account? <a href="{% url 'ui-signup' %}">Create one</a>
+    </p>
+  </main>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  (function () {
+    if (getAccessToken()) {
+      window.location.replace("{% url 'ui-dashboard' %}");
+      return;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const alertBox = document.getElementById("loginAlert");
+    if (params.get("reset") === "success") {
+      showAlert(alertBox, "success", "Password reset successful. You can now sign in with your new password.");
+    } else if (params.get("logged_out") === "1") {
+      showAlert(alertBox, "success", "You have been logged out.");
+    }
+
+    const form = document.getElementById("loginForm");
+    const submitBtn = document.getElementById("loginSubmitBtn");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert(alertBox);
+
+      const email = document.getElementById("loginEmail").value.trim();
+      const password = document.getElementById("loginPassword").value;
+
+      if (!email || !password) {
+        showAlert(alertBox, "error", "Please enter both email and password.");
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Signing in...";
+
+      try {
+        const res = await fetch("/api/auth/login/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          showAlert(alertBox, "error", formatApiError(data, "Invalid email or password."));
+          return;
+        }
+
+        saveAuthSession(data);
+        window.location.href = "{% url 'ui-dashboard' %}";
+      } catch (err) {
+        showAlert(alertBox, "error", "Network error while signing in. Please try again.");
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Sign In";
+      }
+    });
+  })();
+</script>
+{% endblock %}

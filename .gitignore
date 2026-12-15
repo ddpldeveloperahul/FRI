@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+
+# Environment Variables & Secrets
+.env
+.env.*
+!.env.example
+
+# Django Databases & Logs
+*.sqlite3
+*.sqlite3-journal
+db.sqlite3
+*.log
+local_settings.py
+
+# Uploaded Media & Large GIS Rasters / Tile Cuts
+media/
+*.tif
+*.tiff
+*.tif.aux.xml
+*.mbtiles
+
+# Staticfiles build output
+staticfiles/
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDE & Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store

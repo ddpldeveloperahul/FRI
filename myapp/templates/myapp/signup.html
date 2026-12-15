@@ -1,0 +1,216 @@
+{% extends "myapp/base.html" %}
+{% block title %}Sign Up | FRI Tree Census{% endblock %}
+
+{% block content %}
+<div class="auth-wrapper">
+  <aside class="brand-panel">
+    <div>
+      <div class="brand-badge">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 22v-7"></path>
+          <path d="M17 15a5 5 0 0 0-10 0Z"></path>
+          <path d="M15 10a3 3 0 0 0-6 0Z"></path>
+        </svg>
+        FRI Tree Census Portal
+      </div>
+      <h1 class="brand-title">Create Your Field &amp; Portal Account</h1>
+      <p class="brand-subtitle">
+        Register with your username, email, and mobile number to receive JWT access for tree census operations.
+      </p>
+      <ul class="brand-highlights">
+        <li><span class="brand-dot"></span>Unique email &amp; mobile number verification</li>
+        <li><span class="brand-dot"></span>Strong password policy protection</li>
+        <li><span class="brand-dot"></span>Immediate JWT token issuance upon registration</li>
+      </ul>
+    </div>
+    <div class="brand-footer">
+      Forest Research Institute &amp; Delhi Forest Department
+    </div>
+  </aside>
+
+  <main class="form-panel">
+    <div class="auth-tabs" role="tablist">
+      <a href="{% url 'ui-login' %}" class="auth-tab">Login</a>
+      <a href="{% url 'ui-signup' %}" class="auth-tab active" aria-current="page">Sign Up</a>
+    </div>
+
+    <h2 class="form-heading">Create an account</h2>
+    <p class="form-subheading">Fill in your details below to get started.</p>
+
+    <div id="signupAlert" class="alert" role="alert"></div>
+
+    <form id="signupForm" class="field-grid" novalidate>
+      <div class="field-row-2">
+        <div class="field">
+          <label for="signupUsername">Username</label>
+          <input
+            id="signupUsername"
+            name="username"
+            type="text"
+            autocomplete="username"
+            placeholder="rahul_kumar"
+            required
+          />
+        </div>
+
+        <div class="field">
+          <label for="signupMobile">Mobile Number</label>
+          <input
+            id="signupMobile"
+            name="mobile_number"
+            type="tel"
+            autocomplete="tel"
+            placeholder="9876543210"
+            required
+          />
+        </div>
+      </div>
+
+      <div class="field-row-2">
+        <div class="field">
+          <label for="signupEmail">Email Address</label>
+          <input
+            id="signupEmail"
+            name="email"
+            type="email"
+            autocomplete="email"
+            placeholder="rahul@example.com"
+            required
+          />
+        </div>
+
+        <div class="field">
+          <label for="signupRole">Role</label>
+          <select id="signupRole" name="role" required>
+            <option value="surveyor" selected>Surveyor</option>
+            <option value="supervisor">Supervisor</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="signupPassword">Password</label>
+        <div class="input-wrap">
+          <input
+            id="signupPassword"
+            name="password"
+            type="password"
+            class="has-toggle"
+            autocomplete="new-password"
+            placeholder="At least 8 characters"
+            required
+          />
+          <button type="button" class="toggle-pw" data-toggle-password="signupPassword">Show</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="signupConfirmPassword">Confirm Password</label>
+        <div class="input-wrap">
+          <input
+            id="signupConfirmPassword"
+            name="confirm_password"
+            type="password"
+            class="has-toggle"
+            autocomplete="new-password"
+            placeholder="Re-enter your password"
+            required
+          />
+          <button type="button" class="toggle-pw" data-toggle-password="signupConfirmPassword">Show</button>
+        </div>
+        <div id="passwordMatchHint" class="field-hint"></div>
+      </div>
+
+      <button type="submit" id="signupSubmitBtn" class="btn-primary">Create Account</button>
+    </form>
+
+    <p class="bottom-link">
+      Already have an account? <a href="{% url 'ui-login' %}">Sign in</a>
+    </p>
+  </main>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  (function () {
+    if (getAccessToken()) {
+      window.location.replace("{% url 'ui-dashboard' %}");
+      return;
+    }
+
+    const form = document.getElementById("signupForm");
+    const alertBox = document.getElementById("signupAlert");
+    const submitBtn = document.getElementById("signupSubmitBtn");
+    const pwInput = document.getElementById("signupPassword");
+    const confirmInput = document.getElementById("signupConfirmPassword");
+    const matchHint = document.getElementById("passwordMatchHint");
+
+    function updateMatchHint() {
+      if (!confirmInput.value) {
+        matchHint.textContent = "";
+        return;
+      }
+      if (pwInput.value === confirmInput.value) {
+        matchHint.textContent = "Passwords match.";
+        matchHint.style.color = "#15803d";
+      } else {
+        matchHint.textContent = "Passwords do not match yet.";
+        matchHint.style.color = "#b91c1c";
+      }
+    }
+
+    pwInput.addEventListener("input", updateMatchHint);
+    confirmInput.addEventListener("input", updateMatchHint);
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert(alertBox);
+
+      const payload = {
+        username: document.getElementById("signupUsername").value.trim(),
+        email: document.getElementById("signupEmail").value.trim(),
+        mobile_number: document.getElementById("signupMobile").value.trim(),
+        role: document.getElementById("signupRole").value,
+        password: pwInput.value,
+        confirm_password: confirmInput.value,
+      };
+
+      if (!payload.username || !payload.email || !payload.mobile_number || !payload.password || !payload.confirm_password) {
+        showAlert(alertBox, "error", "All fields are required.");
+        return;
+      }
+
+      if (payload.password !== payload.confirm_password) {
+        showAlert(alertBox, "error", "Password and confirm password do not match.");
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Creating account...";
+
+      try {
+        const res = await fetch("/api/auth/signup/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          showAlert(alertBox, "error", formatApiError(data, "Could not create account."));
+          return;
+        }
+
+        saveAuthSession(data);
+        window.location.href = "{% url 'ui-dashboard' %}";
+      } catch (err) {
+        showAlert(alertBox, "error", "Network error while creating account. Please try again.");
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Create Account";
+      }
+    });
+  })();
+</script>
+{% endblock %}

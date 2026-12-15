@@ -1,0 +1,342 @@
+{% extends "myapp/base.html" %}
+{% block title %}Offline SQLite Sync Console | FRI Tree Census{% endblock %}
+
+{% block extra_styles %}
+<style>
+  .page-shell {
+    align-items: flex-start;
+    padding: 20px 16px 40px;
+  }
+
+  .sync-shell {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto;
+    display: grid;
+    gap: 16px;
+  }
+
+  .top-nav {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+  }
+
+  .back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 13px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-muted);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .back-btn:hover { background: #ecfdf5; text-decoration: none; }
+
+  .policy-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 10px;
+  }
+
+  .policy-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px 16px;
+    display: grid;
+    gap: 4px;
+  }
+
+  .policy-label { font-size: 11.5px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; }
+  .policy-val { font-size: 20px; font-weight: 800; color: var(--primary); }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+    display: grid;
+    gap: 14px;
+  }
+
+  .batch-item {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    background: var(--surface-muted);
+    display: grid;
+    gap: 8px;
+  }
+
+  .code-pre {
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 12px;
+    border-radius: 10px;
+    font-size: 12px;
+    overflow-x: auto;
+    max-height: 220px;
+  }
+
+  textarea#syncJsonInput {
+    min-height: 170px;
+    font-family: Consolas, monospace;
+    font-size: 12px;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+{% include "myapp/_workspace_start.html" with active_nav="sync" %}
+<div class="sync-shell">
+  <nav class="top-nav">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div>
+        <h1 style="margin:0;font-size:19px;">Offline SQLite Chunked Sync Console</h1>
+        <div style="font-size:12px;color:var(--text-muted);">
+          `/api/v1/sync/policy/` &amp; `/api/v1/sync/batches/` • Chunked mobile sync with UUID deduplication
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a href="{% url 'ui-my-surveys' %}" class="back-btn">My Surveys</a>
+      <a href="{% url 'ui-assignments' %}" class="back-btn">Assignments</a>
+    </div>
+  </nav>
+
+  <div id="syncAlert" class="alert" role="alert"></div>
+
+  <!-- Server Sync Policy -->
+  <section class="policy-grid">
+    <div class="policy-card">
+      <span class="policy-label">Max Chunk Size</span>
+      <span class="policy-val" id="polMaxChunk">-</span>
+    </div>
+    <div class="policy-card">
+      <span class="policy-label">Recommended Chunk</span>
+      <span class="policy-val" id="polRecChunk">-</span>
+    </div>
+    <div class="policy-card">
+      <span class="policy-label">Max Photo Size</span>
+      <span class="policy-val" id="polMaxPhoto">-</span>
+    </div>
+    <div class="policy-card">
+      <span class="policy-label">Dedup Keys</span>
+      <span style="font-size:12px;font-weight:700;color:#0f172a;" id="polDedupKeys">-</span>
+    </div>
+  </section>
+
+  <!-- Sync Batches History & Lookup -->
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <h2 style="margin:0;font-size:17px;">Offline Sync Batches</h2>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <input id="lookupBatchInput" type="text" placeholder="Lookup batch UUID..." style="width:240px;padding:7px 11px;font-size:13px;" />
+        <button type="button" id="lookupBatchBtn" class="back-btn">Lookup</button>
+        <button type="button" id="refreshBatchesBtn" class="back-btn">&#8635; Refresh</button>
+      </div>
+    </div>
+    <div id="batchesList" style="display:grid;gap:10px;"></div>
+  </section>
+
+  <!-- Test / Submit Chunked Offline Batch -->
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <h2 style="margin:0;font-size:17px;">Submit Offline Sync Chunk (`POST /api/v1/sync/batches/`)</h2>
+      <button type="button" id="fillSampleChunkBtn" class="back-btn">Generate Sample Offline Chunk</button>
+    </div>
+    <form id="syncChunkForm" class="field-grid" novalidate>
+      <textarea id="syncJsonInput" placeholder='{"batch_uuid": "...", "device_id": "android-sqlite-01", "chunk_index": 1, "total_chunks": 1, "items": [...]}'></textarea>
+      <button type="submit" class="btn-primary">Upload Offline Sync Chunk</button>
+    </form>
+  </section>
+</div>
+{% include "myapp/_workspace_end.html" %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  (function () {
+    const loginUrl = "{% url 'ui-login' %}";
+    if (!getAccessToken()) {
+      window.location.replace(loginUrl);
+      return;
+    }
+
+    const alertBox = document.getElementById("syncAlert");
+
+    async function refreshAccessToken() {
+      const refresh = getRefreshToken();
+      if (!refresh) return false;
+      const res = await fetch("/api/auth/token/refresh/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data.access) localStorage.setItem(AUTH_STORAGE_KEYS.access, data.access);
+      if (data.refresh) localStorage.setItem(AUTH_STORAGE_KEYS.refresh, data.refresh);
+      return true;
+    }
+
+    async function authFetch(url, options = {}) {
+      const headers = {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+        Authorization: `Bearer ${getAccessToken()}`,
+      };
+      let res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        const ok = await refreshAccessToken();
+        if (!ok) {
+          clearAuthSession();
+          window.location.replace(loginUrl);
+          return null;
+        }
+        headers.Authorization = `Bearer ${getAccessToken()}`;
+        res = await fetch(url, { ...options, headers });
+      }
+      return res;
+    }
+
+    function uuidv4() {
+      if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+      return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+        const r = (Math.random() * 16) | 0;
+        return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+      });
+    }
+
+    async function loadPolicy() {
+      const res = await authFetch("/api/v1/sync/policy/");
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const d = json.data || {};
+      document.getElementById("polMaxChunk").textContent = `${d.max_records_per_chunk} records`;
+      document.getElementById("polRecChunk").textContent = `${d.recommended_records_per_chunk} records`;
+      document.getElementById("polMaxPhoto").textContent = `${Math.round((d.max_photo_bytes || 0) / (1024 * 1024))} MB`;
+      document.getElementById("polDedupKeys").textContent = (d.dedup_keys || []).join(", ");
+    }
+
+    function renderBatches(list) {
+      const box = document.getElementById("batchesList");
+      box.innerHTML = "";
+      if (!list.length) {
+        box.innerHTML = '<div style="padding:20px;text-align:center;color:#64748b;">No offline sync batches recorded yet.</div>';
+        return;
+      }
+      list.forEach((b) => {
+        const div = document.createElement("div");
+        div.className = "batch-item";
+        div.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <strong>Batch ${b.batch_uuid}</strong>
+            <span style="padding:3px 10px;border-radius:999px;background:#dcfce7;color:#166534;font-size:12px;font-weight:700;">
+              ${b.status} • Chunk ${b.chunk_index}/${b.total_chunks}
+            </span>
+          </div>
+          <div style="font-size:12.5px;color:#475569;">
+            Device: ${b.device_id || "-"} • Schema: ${b.form_schema_version} • Items: ${(b.results || []).length}
+          </div>
+          <pre class="code-pre">${JSON.stringify(b.results || [], null, 2)}</pre>
+        `;
+        box.appendChild(div);
+      });
+    }
+
+    async function loadBatches() {
+      const res = await authFetch("/api/v1/sync/batches/");
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      renderBatches((json.data && json.data.results) || []);
+    }
+
+    document.getElementById("lookupBatchBtn").addEventListener("click", async () => {
+      const bid = document.getElementById("lookupBatchInput").value.trim();
+      if (!bid) {
+        loadBatches();
+        return;
+      }
+      const res = await authFetch(`/api/v1/sync/batches/${encodeURIComponent(bid)}/`);
+      if (!res) return;
+      const json = await res.json();
+      if (!res.ok) {
+        showAlert(alertBox, "error", (json.error && json.error.message) || "Batch not found.");
+        return;
+      }
+      renderBatches([json.data]);
+    });
+
+    document.getElementById("fillSampleChunkBtn").addEventListener("click", () => {
+      const sample = {
+        batch_uuid: uuidv4(),
+        device_id: "android-field-tab-01",
+        form_schema_version: "tree-form-1.0",
+        chunk_index: 1,
+        total_chunks: 1,
+        items: [
+          {
+            client_record_uuid: uuidv4(),
+            operation: "CREATE",
+            geometry: { type: "Point", coordinates: [77.2167, 28.6315] },
+            coordinate_metadata: { horizontal_accuracy_m: 4.5, altitude_m: 216.0, satellites_used: 9 },
+            attributes: {
+              tree_tag_id: `TREE-SYNC-${Date.now().toString().slice(-4)}`,
+              tree_number: "201",
+              custom_species_name: "Neem (Azadirachta indica)",
+              health_status: "Healthy",
+              health_notes: "Synced from offline SQLite",
+              offline_area_name: "Delhi Central Zone (10-18)",
+            },
+          },
+        ],
+      };
+      document.getElementById("syncJsonInput").value = JSON.stringify(sample, null, 2);
+    });
+
+    document.getElementById("syncChunkForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert(alertBox);
+      let payload = null;
+      try {
+        payload = JSON.parse(document.getElementById("syncJsonInput").value);
+      } catch (err) {
+        showAlert(alertBox, "error", "Invalid JSON payload.");
+        return;
+      }
+      const res = await authFetch("/api/v1/sync/batches/", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if (!res) return;
+      const json = await res.json();
+      if (!res.ok) {
+        showAlert(alertBox, "error", (json.error && json.error.message) || "Sync failed.");
+        return;
+      }
+      showAlert(alertBox, "success", `Synced batch ${json.data.batch_uuid} (${json.data.status}).`);
+      await loadBatches();
+    });
+
+    document.getElementById("refreshBatchesBtn").addEventListener("click", loadBatches);
+    loadPolicy();
+    loadBatches();
+  })();
+</script>
+{% endblock %}

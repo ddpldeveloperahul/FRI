@@ -1,0 +1,236 @@
+<style>
+  .notif-bell-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .notif-bell-btn {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    margin: 0;
+    transition: background 0.15s, border-color 0.15s;
+  }
+
+  .notif-bell-btn:hover {
+    background: #f0fdf4;
+    border-color: #86efac;
+    color: #15803d;
+  }
+
+  .notif-bell-badge {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: #dc2626;
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 800;
+    line-height: 18px;
+    text-align: center;
+    box-shadow: 0 2px 6px rgba(220, 38, 38, 0.45);
+    display: none;
+  }
+
+  .notif-dropdown {
+    position: absolute;
+    top: 46px;
+    right: 0;
+    width: 360px;
+    max-width: calc(100vw - 24px);
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 14px;
+    box-shadow: 0 18px 42px rgba(15, 23, 42, 0.18);
+    z-index: 2500;
+    overflow: hidden;
+    display: none;
+  }
+
+  .notif-dropdown.open {
+    display: block;
+  }
+
+  .notif-dd-head {
+    padding: 12px 14px;
+    border-bottom: 1px solid #e2e8f0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #f8fafc;
+  }
+
+  .notif-dd-list {
+    max-height: 360px;
+    overflow-y: auto;
+    display: grid;
+    gap: 0;
+  }
+
+  .notif-dd-item {
+    padding: 11px 14px;
+    border-bottom: 1px solid #f1f5f9;
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    background: #ffffff;
+  }
+
+  .notif-dd-item.unread {
+    background: #f0fdf4;
+  }
+
+  .notif-dd-item:last-child {
+    border-bottom: none;
+  }
+</style>
+
+<div class="notif-bell-wrap" id="navNotifBellWrap" style="display:none;">
+  <button type="button" class="notif-bell-btn" id="navNotifBellBtn" title="Notifications" aria-label="Notifications">
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+      stroke-linecap="round" stroke-linejoin="round">
+      <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+      <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+    </svg>
+    <span class="notif-bell-badge" id="navNotifBadge">0</span>
+  </button>
+
+  <div class="notif-dropdown" id="navNotifDropdown">
+    <div class="notif-dd-head">
+      <strong style="font-size:14px;color:#0f172a;">Notifications</strong>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <button type="button" id="navNotifMarkAllBtn"
+          style="padding:4px 9px;font-size:11.5px;font-weight:700;border-radius:7px;border:1px solid #86efac;background:#dcfce7;color:#15803d;cursor:pointer;">Mark
+          All Read</button>
+      </div>
+    </div>
+    <div class="notif-dd-list" id="navNotifList">
+      <div style="padding:20px;text-align:center;color:#64748b;font-size:12.5px;">Loading...</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const wrap = document.getElementById("navNotifBellWrap");
+    const btn = document.getElementById("navNotifBellBtn");
+    const badge = document.getElementById("navNotifBadge");
+    const dd = document.getElementById("navNotifDropdown");
+    const listEl = document.getElementById("navNotifList");
+    const markAllBtn = document.getElementById("navNotifMarkAllBtn");
+    if (!wrap || !btn || !badge || !dd || !listEl) return;
+
+    const getToken = () =>
+      typeof getAccessToken === "function" ? getAccessToken() : localStorage.getItem("fri_access_token");
+    const userKey = (typeof AUTH_STORAGE_KEYS !== "undefined" && AUTH_STORAGE_KEYS.user) || "fri_user";
+    let user = {};
+    try { user = JSON.parse(localStorage.getItem(userKey) || "{}"); } catch (e) { }
+    const role = (user.is_superuser || user.role === "superadmin") ? "admin" : String(user.role || "").toLowerCase();
+
+    // Show bell icon for Supervisor and Surveyor when logged in
+    if (!getToken() || (role !== "supervisor" && role !== "surveyor")) return;
+    wrap.style.display = "inline-flex";
+
+    async function notifFetch(url, options = {}) {
+      const headers = {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+        Authorization: `Bearer ${getToken()}`,
+      };
+      return fetch(url, { ...options, headers });
+    }
+
+    async function refreshBellNotifications() {
+      if (!getToken()) return;
+      try {
+        const res = await notifFetch("/api/v1/notifications/?is_read=false");
+        if (!res.ok) return;
+        const json = await res.json();
+        const data = json.data || {};
+        const unread = Number(data.unread_count || 0);
+        const items = data.results || [];
+
+        if (unread > 0) {
+          badge.textContent = unread > 99 ? "99+" : String(unread);
+          badge.style.display = "inline-block";
+        } else {
+          badge.style.display = "none";
+        }
+
+        if (!items.length) {
+          listEl.innerHTML = '<div style="padding:22px;text-align:center;color:#64748b;font-size:12.5px;">No new notifications.</div>';
+          return;
+        }
+        listEl.innerHTML = "";
+        items.forEach((n) => {
+          const row = document.createElement("div");
+          row.className = "notif-dd-item" + (n.is_read ? "" : " unread");
+          const dt = n.created_at ? new Date(n.created_at).toLocaleString() : "";
+          row.innerHTML = `
+            ${n.cropped_preview_url ? `<img src="${n.cropped_preview_url}" alt="Tile" style="width:42px;height:42px;object-fit:cover;border-radius:7px;border:1px solid #86efac;flex-shrink:0;" />` : ""}
+            <div style="flex:1;min-width:0;">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <strong style="font-size:12.5px;color:#0f172a;">${n.title}</strong>
+                ${!n.is_read ? '<span style="background:#16a34a;color:#fff;font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:999px;">NEW</span>' : ""}
+              </div>
+              <div style="font-size:11.5px;color:#475569;margin-top:2px;line-height:1.35;">${n.message}</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:5px;flex-wrap:wrap;">
+                <span style="font-size:10.5px;color:#64748b;">${n.sender_username || "System"} • ${dt}</span>
+                <div style="display:flex;gap:5px;">
+                  <a href="{% url 'ui-assignments' %}" style="font-size:11px;font-weight:700;color:#15803d;text-decoration:none;">View</a>
+                  ${!n.is_read ? '<button type="button" class="dd-read-btn" style="font-size:10.5px;border:none;background:none;color:#0284c7;font-weight:700;cursor:pointer;padding:0;">Read</button>' : ""}
+                  <!-- <button type="button" class="dd-del-btn" style="font-size:10.5px;border:none;background:none;color:#dc2626;font-weight:700;cursor:pointer;padding:0;">Del</button> -->
+                </div>
+              </div>
+            </div>
+          `;
+          const rb = row.querySelector(".dd-read-btn");
+          if (rb) {
+            rb.addEventListener("click", async (ev) => {
+              ev.stopPropagation();
+              const r = await notifFetch(`/api/v1/notifications/${n.id}/read/`, { method: "PATCH" });
+              if (r.ok) refreshBellNotifications();
+            });
+          }
+          listEl.appendChild(row);
+        });
+      } catch (e) { }
+    }
+
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      dd.classList.toggle("open");
+      if (dd.classList.contains("open")) refreshBellNotifications();
+    });
+
+    if (markAllBtn) {
+      markAllBtn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const r = await notifFetch("/api/v1/notifications/read-all/", { method: "POST" });
+        if (r.ok) refreshBellNotifications();
+      });
+    }
+
+    document.addEventListener("click", (ev) => {
+      if (!wrap.contains(ev.target)) dd.classList.remove("open");
+    });
+
+    refreshBellNotifications();
+    // Auto-refresh badge every 30s
+    setInterval(refreshBellNotifications, 30000);
+  })();
+</script>
