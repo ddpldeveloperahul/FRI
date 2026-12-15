@@ -101,11 +101,11 @@ jobs:
           script: |
             set -e
             cd "${{ secrets.DEPLOY_PATH }}"
-            git pull origin main
-            source venv/bin/activate
+            git pull --ff-only origin main
+            source ../venv/bin/activate
             pip install -r requirements.txt
             python manage.py migrate --noinput
-            python manage.py collectstatic --noinput || true
-            if command -v systemctl >/dev/null 2>&1; then
-              sudo systemctl restart fri || true
-            fi
+            python manage.py collectstatic --noinput
+            systemctl restart fri.service
+            systemctl is-active --quiet fri.service
+

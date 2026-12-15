@@ -53,12 +53,16 @@ if os.name == "nt":
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = "django-insecure-04*6$#5nwu2@29(vy(0$*r3+r_vagl5o)s+1&z_%s=09n*6e58"
 
-# SECURITY WARNING: don't run with debug turned on in production!
+
+SECRET_KEY = os.environ["SECRET_KEY"]
+
 DEBUG = True
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = os.environ.get(
+    "ALLOWED_HOSTS",
+    "fri.drdesigntech.com,127.0.0.1,localhost"
+).split(",")
 
 
 # Application definition
@@ -162,8 +166,10 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
-STATIC_URL = "static/"
-MEDIA_URL = "media/"
+STATIC_URL = "/static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
+MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 
