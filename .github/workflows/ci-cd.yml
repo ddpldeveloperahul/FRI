@@ -28,6 +28,7 @@ jobs:
           --health-retries=5
 
     env:
+      SECRET_KEY: ${{ secrets.CI_SECRET_KEY }}
       DB_ENGINE: django.contrib.gis.db.backends.postgis
       DB_NAME: FRI_CI
       DB_USER: postgres
