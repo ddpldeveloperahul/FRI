@@ -211,19 +211,74 @@ class ForgotPasswordAPIView(APIView):
         user = User.objects.filter(email__iexact=email, is_active=True).first()
         if user:
             _, raw_otp = PasswordResetOTP.create_otp_for_user(user)
-            subject = "Password Reset OTP"
+            subject = "Password Reset OTP - FRI Tree Census"
+            expiry_mins = PasswordResetOTP.OTP_EXPIRY_MINUTES
             message = (
                 f"Hello {user.username},\n\n"
                 f"Your 6-digit OTP for password reset is: {raw_otp}\n"
-                f"This OTP is valid for {PasswordResetOTP.OTP_EXPIRY_MINUTES} minutes.\n\n"
+                f"This OTP is valid for {expiry_mins} minutes.\n\n"
                 "If you did not request a password reset, please ignore this email."
             )
+            otp_digits_html = "".join(
+                f'<span style="display:inline-block;width:42px;height:52px;line-height:52px;'
+                f'margin:0 4px;border-radius:10px;background:#ffffff;border:2px solid #16a34a;'
+                f'color:#14532d;font-size:26px;font-weight:800;font-family:monospace;'
+                f'text-align:center;">{d}</span>'
+                for d in str(raw_otp)
+            )
+            html_message = f"""<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background-color:#f0fdf4;font-family:'Segoe UI',Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #bbf7d0;box-shadow:0 12px 32px rgba(20,83,45,0.10);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#0b3b20 0%,#15803d 70%,#0f766e 100%);padding:26px 28px;text-align:center;color:#ffffff;">
+              <div style="font-size:32px;line-height:1;margin-bottom:8px;">&#127794;</div>
+              <div style="font-size:20px;font-weight:800;letter-spacing:-0.3px;">FRI Tree Census</div>
+              <div style="font-size:12.5px;opacity:0.88;margin-top:3px;">GIS &amp; Analytics Platform</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:30px 28px 24px;">
+              <h2 style="margin:0 0 10px;font-size:20px;color:#0f172a;">Password Reset Request</h2>
+              <p style="margin:0 0 18px;font-size:14.5px;line-height:1.6;color:#334155;">
+                Hello <strong>{user.username}</strong>,<br/>
+                We received a request to reset your account password. Use the 6-digit verification code below to proceed:
+              </p>
+              <div style="background:#f0fdf4;border:1px dashed #86efac;border-radius:14px;padding:22px 12px;text-align:center;margin:0 0 18px;">
+                <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#15803d;margin-bottom:12px;">
+                  Your One-Time Password (OTP)
+                </div>
+                <div style="white-space:nowrap;">{otp_digits_html}</div>
+                <div style="margin-top:14px;display:inline-block;padding:5px 12px;border-radius:999px;background:#fef3c7;color:#b45309;font-size:12px;font-weight:700;">
+                  &#9201; Valid for {expiry_mins} minutes
+                </div>
+              </div>
+              <div style="background:#f8fafc;border-left:4px solid #16a34a;border-radius:6px;padding:12px 14px;font-size:12.5px;line-height:1.5;color:#475569;">
+                <strong>Security Tip:</strong> Never share this OTP with anyone. If you did not request a password reset, you can safely ignore this email — your password will remain unchanged.
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 28px;text-align:center;font-size:11.5px;color:#64748b;">
+              &copy; FRI Tree Census Platform &bull; Automated Security Message
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
             try:
                 send_mail(
                     subject=subject,
                     message=message,
                     from_email=settings.DEFAULT_FROM_EMAIL,
                     recipient_list=[user.email],
+                    html_message=html_message,
                     fail_silently=False,
                 )
             except (SMTPException, OSError):

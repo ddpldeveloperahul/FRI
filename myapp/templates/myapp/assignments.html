@@ -286,8 +286,9 @@
     const canManage = isSuperAdmin || isSupervisor;
 
     if (!canManage) {
-      document.getElementById("assignmentForm").classList.add("hidden");
-      document.getElementById("surveyorNote").classList.remove("hidden");
+      document.getElementById("assignEditorCard").classList.add("hidden");
+      const grid = document.querySelector(".assign-grid");
+      if (grid) grid.style.gridTemplateColumns = "1fr";
     } else {
       document.getElementById("assignUserLabel").textContent = isSuperAdmin
         ? "Assign to Supervisor"

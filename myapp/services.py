@@ -267,10 +267,20 @@ class TreeObservationService:
                     after_data=after_audit,
                     correlation_id=correlation_id,
                 )
-        except IntegrityError:
+        except IntegrityError as exc:
             existing = TreeObservation.objects.filter(client_record_uuid=client_uuid).first()
             if existing:
                 return existing, False
+            tree_num = str(data.get("tree_number", ""))
+            tag_id = data.get("tree_tag_id", "")
+            if tree_num and TreeObservation.objects.filter(tree_number=tree_num).exists():
+                raise ValidationError(
+                    {"tree_number": f"Tree number '{tree_num}' already exists. Please use a unique tree number."}
+                ) from exc
+            if tag_id and TreeObservation.objects.filter(tree_tag_id=tag_id).exists():
+                raise ValidationError(
+                    {"tree_tag_id": f"Tree tag ID '{tag_id}' already exists. Please use a unique tree tag ID."}
+                ) from exc
             raise
         return tree, True
 
