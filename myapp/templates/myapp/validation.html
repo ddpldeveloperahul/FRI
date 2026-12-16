@@ -220,7 +220,6 @@
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
       <div class="status-tabs" id="statusTabs">
         <button type="button" class="tab-pill active" data-status="PENDING_REVIEW">Pending Review</button>
-        <button type="button" class="tab-pill" data-status="NEEDS_CORRECTION">Needs Correction</button>
         <button type="button" class="tab-pill" data-status="APPROVED">Approved</button>
         <button type="button" class="tab-pill" data-status="REJECTED">Rejected</button>
         <button type="button" class="tab-pill" data-status="all">All</button>
@@ -293,15 +292,12 @@
 
     async function submitDecision(tree, decision, reason) {
       hideAlert(alertBox);
-      if ((decision === "RETURN_FOR_CORRECTION" || decision === "REJECT") && !reason.trim()) {
-        showAlert(alertBox, "error", "Please enter a reason when returning or rejecting an observation.");
-        return;
-      }
+      const trimmedReason = (reason || "").trim();
       const res = await authFetch(`/api/v1/validation/${tree.id}/decision/`, {
         method: "POST",
         body: JSON.stringify({
           decision,
-          reason: reason.trim(),
+          reason: trimmedReason,
           version: tree.version,
         }),
       });
@@ -356,15 +352,13 @@
           ${historyHtml ? `<div>${historyHtml}</div>` : ""}
 
           <div class="decision-row">
-            <input type="text" class="reason-input" placeholder="Reviewer reason / observation note (required for Return / Reject)..." />
+            <input type="text" class="reason-input" placeholder="Reviewer reason / observation note (optional)..." />
             <button type="button" class="dec-btn dec-approve">Approve</button>
-            <button type="button" class="dec-btn dec-return">Return</button>
             <button type="button" class="dec-btn dec-reject">Reject</button>
           </div>
         `;
         const reasonInput = card.querySelector(".reason-input");
         card.querySelector(".dec-approve").addEventListener("click", () => submitDecision(t, "APPROVE", reasonInput.value));
-        card.querySelector(".dec-return").addEventListener("click", () => submitDecision(t, "RETURN_FOR_CORRECTION", reasonInput.value));
         card.querySelector(".dec-reject").addEventListener("click", () => submitDecision(t, "REJECT", reasonInput.value));
         box.appendChild(card);
       });

@@ -648,11 +648,10 @@ class ValidationService:
                 current_version=tree.version,
             )
 
-        if decision in (
-            ValidationDecision.Decision.RETURN_FOR_CORRECTION,
-            ValidationDecision.Decision.REJECT,
-        ) and not (reason or "").strip():
-            raise ValidationError({"reason": "Reason is required when returning or rejecting a record."})
+        if decision == ValidationDecision.Decision.RETURN_FOR_CORRECTION and not (reason or "").strip():
+            raise ValidationError({"reason": "Reason is required when returning a record for correction."})
+        if decision == ValidationDecision.Decision.REJECT and not (reason or "").strip():
+            reason = "Rejected by reviewer"
 
         previous_status = tree.approval_status
         new_status = cls.DECISION_STATUS_MAP[decision]
