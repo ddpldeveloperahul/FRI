@@ -220,6 +220,7 @@
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
       <div class="status-tabs" id="statusTabs">
         <button type="button" class="tab-pill active" data-status="PENDING_REVIEW">Pending Review</button>
+        <button type="button" class="tab-pill" data-status="NEEDS_CORRECTION">Needs Correction</button>
         <button type="button" class="tab-pill" data-status="APPROVED">Approved</button>
         <button type="button" class="tab-pill" data-status="REJECTED">Rejected</button>
         <button type="button" class="tab-pill" data-status="all">All</button>
@@ -292,12 +293,15 @@
 
     async function submitDecision(tree, decision, reason) {
       hideAlert(alertBox);
-      const trimmedReason = (reason || "").trim();
+      if (decision === "REJECT" && !reason.trim()) {
+        showAlert(alertBox, "error", "Please enter a reason when rejecting an observation.");
+        return;
+      }
       const res = await authFetch(`/api/v1/validation/${tree.id}/decision/`, {
         method: "POST",
         body: JSON.stringify({
           decision,
-          reason: trimmedReason,
+          reason: reason.trim(),
           version: tree.version,
         }),
       });
@@ -352,7 +356,7 @@
           ${historyHtml ? `<div>${historyHtml}</div>` : ""}
 
           <div class="decision-row">
-            <input type="text" class="reason-input" placeholder="Reviewer reason / observation note (optional)..." />
+            <input type="text" class="reason-input" placeholder="Reviewer reason / observation note (required for Reject)..." />
             <button type="button" class="dec-btn dec-approve">Approve</button>
             <button type="button" class="dec-btn dec-reject">Reject</button>
           </div>
