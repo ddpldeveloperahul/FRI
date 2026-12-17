@@ -254,11 +254,14 @@
 
   <!-- Step 1: Draw Polygon / Box on Map -->
   <section class="card">
-    <div>
-      <h2 style="margin:0 0 4px;font-size:18px;">1. Draw Polygon / Cut Area on Map</h2>
-      <p style="margin:0;font-size:13.5px;color:var(--text-muted);">
-        Uploaded GeoTIFF ke upar polygon ya box draw karke sub-tiles cut karein.
-      </p>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <div>
+        <h2 style="margin:0 0 4px;font-size:18px;">1. Draw Polygon / Cut Area on Map</h2>
+        <p style="margin:0;font-size:13.5px;color:var(--text-muted);">
+          Uploaded GeoTIFF ke upar polygon ya box draw karke sub-tiles cut karein (surveyed trees bhi map par dikhte hain).
+        </p>
+      </div>
+      <button type="button" id="toggleTreesBtn" class="back-btn" style="padding:7px 12px;font-size:12.5px;border-color:#15803d;color:#14532d;background:#ecfdf5;">&#127795; Hide Surveyed Trees</button>
     </div>
 
     <div class="tile-map-wrap" id="tileMapWrap">
@@ -352,6 +355,9 @@
     let lastRasterBbox = null;
     let rasterOverlayGroup = null;
     let savedCutLayerGroup = null;
+    let surveyedTreesLayerGroup = null;
+    let showSurveyedTrees = true;
+    let loadedTreesCache = [];
     let rasterLayersById = {};
     let loadedRastersCache = [];
     let loadedPackagesCache = [];
@@ -510,8 +516,9 @@
         if (mode === "polygon") tileMap.doubleClickZoom.disable();
         else tileMap.doubleClickZoom.enable();
       }
-      // Ensure saved cut overlays never intercept clicks while drawing a new polygon/box
+      // Ensure saved cut overlays & trees never intercept clicks while drawing a new polygon/box
       renderSavedCutPackages(loadedPackagesCache);
+      renderSurveyedTrees(loadedTreesCache);
     }
 
     function finishActivePolygon() {
@@ -527,6 +534,7 @@
       if (!tileMap) return;
       rasterOverlayGroup = L.layerGroup().addTo(tileMap);
       savedCutLayerGroup = L.layerGroup().addTo(tileMap);
+      surveyedTreesLayerGroup = L.layerGroup().addTo(tileMap);
       tileLayerGroup = L.layerGroup().addTo(tileMap);
 
       tileMap.on("click", (ev) => {
@@ -896,7 +904,15 @@
           alertBox.scrollIntoView({ behavior: "smooth", block: "center" });
           return;
         }
-        showAlert(alertBox, "success", `Cut ${json.data.total_tiles} tiles for ${json.data.area_full_path || json.data.package_name}!`);
+        const ov = (json.data && json.data.overlap_summary) || {};
+        const ovNote = (ov.existing_trees_count || ov.overlapping_tiles_count)
+          ? ` ⚠️ Overlap detected: ${ov.existing_trees_count || 0} already-surveyed trees & ${ov.overlapping_tiles_count || 0} overlapping tile(s) inside this cut.`
+          : "";
+        showAlert(
+          alertBox,
+          "success",
+          `Cut ${json.data.total_tiles} tiles for ${json.data.area_full_path || json.data.package_name}!${ovNote}`
+        );
         await loadPackages();
         document.getElementById("packagesList").scrollIntoView({ behavior: "smooth", block: "nearest" });
       } catch (err) {
@@ -1034,9 +1050,67 @@
       }
     });
 
+    function renderSurveyedTrees(features) {
+      if (!tileMap || !surveyedTreesLayerGroup || typeof L === "undefined") return;
+      surveyedTreesLayerGroup.clearLayers();
+      if (!showSurveyedTrees) return;
+      const healthColors = {
+        Healthy: "#16a34a",
+        Moderate: "#eab308",
+        Poor: "#ea580c",
+        Dead: "#dc2626",
+      };
+      (features || []).forEach((feat) => {
+        const coords = feat.geometry && feat.geometry.coordinates;
+        if (!coords || coords.length < 2) return;
+        const p = feat.properties || {};
+        const color = healthColors[p.health_status] || "#16a34a";
+        const marker = L.circleMarker([coords[1], coords[0]], {
+          radius: 7,
+          color: "#ffffff",
+          weight: 2,
+          fillColor: color,
+          fillOpacity: 0.95,
+          interactive: !drawMode,
+        }).addTo(surveyedTreesLayerGroup);
+        const speciesLabel = p.species_display || p.species_name || "Unknown";
+        marker.bindTooltip(`${p.tree_tag_id || "Tree"} • ${speciesLabel} (${p.health_status || ""})`, {
+          direction: "top",
+        });
+        marker.bindPopup(`
+          <div style="min-width:190px;font-size:12px;line-height:1.45;">
+            ${p.photo_url ? `<img src="${p.photo_url}" alt="Tree" style="width:100%;height:96px;object-fit:cover;border-radius:8px;margin-bottom:6px;" />` : ""}
+            <strong>${p.tree_tag_id || "Tree"}</strong> (#${p.tree_number || "-"})<br/>
+            Species: <strong>${speciesLabel}</strong><br/>
+            Health: <strong>${p.health_status || "-"}</strong> • ${p.approval_status || ""}<br/>
+            Surveyor: <strong>${p.surveyor_username || "-"}</strong><br/>
+            GPS: ${Number(coords[1]).toFixed(6)}, ${Number(coords[0]).toFixed(6)}
+          </div>
+        `);
+      });
+    }
+
+    async function loadSurveyedTrees() {
+      const res = await authFetch("/api/v1/gis/trees/");
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      const fc = json.data || {};
+      loadedTreesCache = fc.features || [];
+      renderSurveyedTrees(loadedTreesCache);
+    }
+
+    document.getElementById("toggleTreesBtn").addEventListener("click", () => {
+      showSurveyedTrees = !showSurveyedTrees;
+      document.getElementById("toggleTreesBtn").innerHTML = showSurveyedTrees
+        ? "&#127795; Hide Surveyed Trees"
+        : "&#127795; Show Surveyed Trees";
+      renderSurveyedTrees(loadedTreesCache);
+    });
+
     initTileMap();
     loadUploadedRasters();
     loadPackages();
+    loadSurveyedTrees();
   })();
 </script>
 {% endblock %}

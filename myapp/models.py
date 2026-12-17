@@ -310,8 +310,15 @@ class SurveyAssignment(models.Model):
         COMPLETED = "COMPLETED", "Completed"
         REVOKED = "REVOKED", "Revoked"
 
+    class AssignmentType(models.TextChoices):
+        NEW_SURVEY = "NEW_SURVEY", "New Survey"
+        RESURVEY = "RESURVEY", "Resurvey"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     title = models.CharField(max_length=180)
+    assignment_type = models.CharField(
+        max_length=20, choices=AssignmentType.choices, default=AssignmentType.NEW_SURVEY
+    )
     area = models.ForeignKey(
         AdministrativeArea,
         on_delete=models.SET_NULL,

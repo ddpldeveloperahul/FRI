@@ -13,7 +13,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.gis.gdal import GDALRaster, OGRGeometry
-from django.contrib.gis.geos import GEOSGeometry, Point
+from django.contrib.gis.geos import GEOSGeometry, Point, Polygon
 from django.contrib.gis.measure import D
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.base import ContentFile
@@ -286,7 +286,16 @@ class TreeObservationService:
 
     @classmethod
     def update_observation(cls, actor, tree: TreeObservation, data: dict, expected_version=None, correlation_id: str = ""):
-        if not (actor.is_superuser or actor.role in ("supervisor", "admin", "superadmin")) and tree.surveyor_id != actor.id:
+        is_privileged = bool(actor.is_superuser or actor.role in ("supervisor", "admin", "superadmin"))
+        is_resurvey_assignee = False
+        assign_id = data.get("assignment_id")
+        if assign_id and tree.surveyor_id != actor.id:
+            is_resurvey_assignee = SurveyAssignment.objects.filter(
+                id=assign_id,
+                assigned_to=actor,
+                assignment_type=SurveyAssignment.AssignmentType.RESURVEY,
+            ).exists()
+        if not is_privileged and tree.surveyor_id != actor.id and not is_resurvey_assignee:
             raise PermissionDenied("You do not have permission to edit this tree observation.")
 
         if expected_version is not None and int(expected_version) != tree.version:
@@ -512,7 +521,12 @@ class SyncService:
                 }
 
                 if operation == "UPDATE":
-                    existing = TreeObservation.objects.filter(client_record_uuid=client_uuid).first()
+                    target_tree_id = item.get("target_tree_id") or attrs.get("target_tree_id") or attrs.get("tree_id")
+                    existing = None
+                    if target_tree_id:
+                        existing = TreeObservation.objects.filter(id=target_tree_id).first()
+                    if not existing:
+                        existing = TreeObservation.objects.filter(client_record_uuid=client_uuid).first()
                     if existing:
                         updated = TreeObservationService.update_observation(
                             actor=actor,
@@ -729,6 +743,7 @@ class SurveyAssignmentService:
         with transaction.atomic():
             assignment = SurveyAssignment.objects.create(
                 title=data["title"].strip(),
+                assignment_type=data.get("assignment_type", SurveyAssignment.AssignmentType.NEW_SURVEY),
                 area=area,
                 assigned_to=assignee,
                 assigned_by=actor if getattr(actor, "is_authenticated", False) else None,
@@ -742,11 +757,12 @@ class SurveyAssignmentService:
                 tile_pkg.save(update_fields=["assignment"])
             sender_name = actor.username if getattr(actor, "is_authenticated", False) else "Admin"
             pkg_text = f" (Tile Package: {tile_pkg.package_name}, {tile_pkg.total_tiles} tiles)" if tile_pkg else ""
+            tag_prefix = "[RESURVEY] " if assignment.assignment_type == SurveyAssignment.AssignmentType.RESURVEY else ""
             Notification.objects.create(
                 recipient=assignment.assigned_to,
                 sender=actor if getattr(actor, "is_authenticated", False) else None,
                 notification_type=Notification.Type.TILE_ASSIGNED,
-                title=f"New Tile Assigned: {assignment.title}",
+                title=f"{tag_prefix}New Tile Assigned: {assignment.title}",
                 message=f"{sender_name} assigned survey \"{assignment.title}\"{pkg_text} to you.",
                 assignment=assignment,
                 tile_package=tile_pkg,
@@ -794,7 +810,7 @@ class SurveyAssignmentService:
             tile_pkg = OfflineMapPackage.objects.filter(id=data["tile_package_id"]).first()
             if not tile_pkg:
                 raise ValidationError({"tile_package_id": "Cut tile package not found."})
-        for field in ("status", "package_version", "start_date", "end_date"):
+        for field in ("assignment_type", "status", "package_version", "start_date", "end_date"):
             if field in data:
                 setattr(assignment, field, data[field])
 
@@ -1136,6 +1152,115 @@ class TileCutterService:
                 correlation_id=correlation_id,
             )
         return pkg
+
+    @staticmethod
+    def _geometry_for_package(package: OfflineMapPackage):
+        """Return a valid SRID=4326 GEOSGeometry from polygons_geojson or bbox."""
+        tm = package.tile_manifest or {}
+        poly_gj = tm.get("polygons_geojson")
+        if poly_gj and poly_gj.get("coordinates"):
+            try:
+                geom = GEOSGeometry(json.dumps(poly_gj), srid=4326)
+                if not geom.valid:
+                    geom = geom.buffer(0)
+                if not geom.empty:
+                    return geom
+            except Exception:
+                pass
+        bbox = package.bbox or tm.get("bbox")
+        if bbox and len(bbox) == 4:
+            try:
+                return Polygon.from_bbox((float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])))
+            except Exception:
+                return None
+        return None
+
+    @classmethod
+    def get_tile_overlap_context(cls, package: OfflineMapPackage) -> dict:
+        """Return ALL already-surveyed trees and ALL overlapping cut tile zones inside `package` (zero meter limit)."""
+        target_geom = cls._geometry_for_package(package)
+        if not target_geom:
+            return {
+                "existing_trees_count": 0,
+                "existing_trees": [],
+                "overlapping_tiles_count": 0,
+                "overlapping_tiles": [],
+            }
+        target_geom.srid = 4326
+
+        trees_qs = (
+            TreeObservation.objects.select_related("species", "surveyor")
+            .prefetch_related("photos")
+            .filter(geom__intersects=target_geom)
+            .order_by("-captured_at")
+        )
+        existing_trees = [
+            {
+                "id": str(t.id),
+                "tree_tag_id": t.tree_tag_id,
+                "tree_number": t.tree_number,
+                "species_id": t.species_id,
+                "species_name": (
+                    (t.species.hindi_name_hinglish or t.species.english_name)
+                    if t.species
+                    else (t.custom_species_name or "Unknown")
+                ),
+                "scientific_name": t.species.scientific_name if t.species else "",
+                "health_status": t.health_status,
+                "approval_status": t.approval_status,
+                "height_m": str(t.height_m) if t.height_m is not None else None,
+                "trunk_girth_cm": str(t.trunk_girth_cm) if t.trunk_girth_cm is not None else None,
+                "canopy_spread": t.canopy_spread,
+                "remarks": t.remarks,
+                "version": t.version,
+                "latitude": float(t.latitude),
+                "longitude": float(t.longitude),
+                "surveyor_username": t.surveyor.username if t.surveyor else "",
+                "captured_at": t.captured_at.isoformat() if t.captured_at else None,
+            }
+            for t in trees_qs
+        ]
+
+        overlapping_tiles = []
+        others = (
+            OfflineMapPackage.objects.exclude(id=package.id)
+            .select_related("assignment", "assignment__assigned_to")
+            .order_by("-created_at")
+        )
+        for other in others:
+            other_geom = cls._geometry_for_package(other)
+            if not other_geom:
+                continue
+            other_geom.srid = 4326
+            try:
+                if not target_geom.intersects(other_geom):
+                    continue
+                inter = target_geom.intersection(other_geom)
+                if inter.empty or inter.area <= 1e-12:
+                    continue
+                if inter.geom_type not in ("Polygon", "MultiPolygon"):
+                    continue
+                assign = other.assignment
+                overlapping_tiles.append(
+                    {
+                        "package_id": str(other.id),
+                        "package_name": other.package_name,
+                        "assignment_id": str(assign.id) if assign else None,
+                        "assignment_title": assign.title if assign else None,
+                        "assigned_to_username": assign.assigned_to.username if (assign and assign.assigned_to) else None,
+                        "total_tiles": other.total_tiles,
+                        "intersection_geojson": json.loads(inter.geojson),
+                    }
+                )
+            except Exception:
+                continue
+
+        return {
+            "existing_trees_count": len(existing_trees),
+            "existing_trees": existing_trees,
+            "overlapping_tiles_count": len(overlapping_tiles),
+            "overlapping_tiles": overlapping_tiles,
+        }
 
     @staticmethod
     def build_mbtiles_bytes(package: OfflineMapPackage) -> bytes:

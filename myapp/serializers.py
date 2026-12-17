@@ -758,6 +758,7 @@ class SurveyAssignmentSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "title",
+            "assignment_type",
             "area",
             "area_name",
             "area_code",
@@ -824,6 +825,11 @@ class SurveyAssignmentWriteSerializer(serializers.Serializer):
     """Input serializer for creating or updating a SurveyAssignment."""
 
     title = serializers.CharField(max_length=180)
+    assignment_type = serializers.ChoiceField(
+        choices=SurveyAssignment.AssignmentType.choices,
+        required=False,
+        default=SurveyAssignment.AssignmentType.NEW_SURVEY,
+    )
     area_id = serializers.UUIDField(required=False, allow_null=True)
     assigned_to_id = serializers.IntegerField()
     tile_package_id = serializers.UUIDField(required=False, allow_null=True)

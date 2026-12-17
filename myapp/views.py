@@ -318,7 +318,7 @@ class VerifyOTPAPIView(APIView):
         if not is_valid:
             return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
 
-        return Response({"message": detail}, status=status.HTTP_200_OK)
+        return Response({"message": detail, "status": "successful"}, status=status.HTTP_200_OK)
 
 
 class ResetPasswordAPIView(APIView):
@@ -2050,10 +2050,12 @@ class AssignmentAllMapTilesAPIView(APIView):
                     max_lat = max(max_lat, float(bbox[3]))
                 assignment_ids.add(str(a.id))
                 total_tiles_count += int(p.total_tiles or 0)
+                overlap_ctx = TileCutterService.get_tile_overlap_context(p)
                 tiles.append(
                     {
                         "assignment_id": str(a.id),
                         "assignment_title": a.title,
+                        "assignment_type": a.assignment_type,
                         "status": a.status,
                         "assigned_to": a.assigned_to_id,
                         "assigned_to_username": a.assigned_to.username,
@@ -2071,6 +2073,10 @@ class AssignmentAllMapTilesAPIView(APIView):
                         "cropped_preview_url": tm.get("cropped_preview_url"),
                         "polygons_geojson": tm.get("polygons_geojson"),
                         "source_raster_title": tm.get("source_raster_title"),
+                        "existing_trees_count": overlap_ctx["existing_trees_count"],
+                        "existing_trees": overlap_ctx["existing_trees"],
+                        "overlapping_tiles_count": overlap_ctx["overlapping_tiles_count"],
+                        "overlapping_tiles": overlap_ctx["overlapping_tiles"],
                     }
                 )
 
@@ -2429,8 +2435,10 @@ class TilePackageListCreateAPIView(APIView):
                 correlation_id=corr_id,
             )
 
+        pkg_payload = OfflineMapPackageSerializer(pkg).data
+        pkg_payload["overlap_summary"] = TileCutterService.get_tile_overlap_context(pkg)
         return api_success(
-            OfflineMapPackageSerializer(pkg).data,
+            pkg_payload,
             http_status=status.HTTP_201_CREATED,
             request_id=corr_id,
         )
@@ -2579,8 +2587,10 @@ class TilePackageDownloadAPIView(APIView):
             resp["Content-Disposition"] = f'attachment; filename="{base_name}_z{pkg.min_zoom}-{pkg.max_zoom}.mbtiles"'
             return resp
 
+        manifest_data = dict(pkg.tile_manifest or {})
+        manifest_data.update(TileCutterService.get_tile_overlap_context(pkg))
         resp = HttpResponse(
-            json.dumps(pkg.tile_manifest, indent=2),
+            json.dumps(manifest_data, indent=2),
             content_type="application/json",
         )
         resp["Content-Disposition"] = f'attachment; filename="{base_name}_manifest.json"'
@@ -2630,12 +2640,17 @@ class AssignmentDownloadManifestAPIView(APIView):
                     correlation_id=corr_id,
                 )
 
+        overlap_ctx = TileCutterService.get_tile_overlap_context(pkg)
         return api_success(
             {
                 "assignment": SurveyAssignmentSerializer(assignment).data,
                 "tile_package": OfflineMapPackageSerializer(pkg).data,
                 "species_count": TreeSpecies.objects.count(),
                 "form_schema_version": "tree-form-1.0",
+                "existing_trees_count": overlap_ctx["existing_trees_count"],
+                "existing_trees": overlap_ctx["existing_trees"],
+                "overlapping_tiles_count": overlap_ctx["overlapping_tiles_count"],
+                "overlapping_tiles": overlap_ctx["overlapping_tiles"],
             },
             http_status=status.HTTP_201_CREATED,
             request_id=corr_id,

@@ -213,16 +213,23 @@
         </div>
         <div class="field-row-2">
           <div class="field">
+            <label for="assignTypeSelect">Assignment Type</label>
+            <select id="assignTypeSelect">
+              <option value="NEW_SURVEY">New Survey</option>
+              <option value="RESURVEY">Resurvey (Update Health)</option>
+            </select>
+          </div>
+          <div class="field">
             <label for="assignStatusSelect">Status</label>
             <select id="assignStatusSelect">
               <option value="ACTIVE">ACTIVE</option>
               <option value="COMPLETED">COMPLETED</option>
             </select>
           </div>
-          <div class="field">
-            <label for="assignVersionInput">Package Version</label>
-            <input id="assignVersionInput" type="text" value="1.0.0" />
-          </div>
+        </div>
+        <div class="field">
+          <label for="assignVersionInput">Package Version</label>
+          <input id="assignVersionInput" type="text" value="1.0.0" />
         </div>
         <div class="field-row-2">
           <div class="field">
@@ -306,6 +313,44 @@
       if (assignMap && typeof L !== "undefined") {
         assignMapLayers = L.layerGroup().addTo(assignMap);
       }
+    }
+
+    function drawOverlapContextOnMap(src, boundsGroup) {
+      if (!assignMapLayers || typeof L === "undefined" || !src) return;
+      const isResurvey = (src.assignment_type || (src.assignment && src.assignment.assignment_type)) === "RESURVEY";
+      (src.overlapping_tiles || []).forEach((ov) => {
+        if (!ov.intersection_geojson) return;
+        const ovLayer = L.geoJSON(ov.intersection_geojson, {
+          style: { color: "#dc2626", weight: 2.2, dashArray: "4 4", fillColor: "#ef4444", fillOpacity: 0.18 },
+        });
+        const who = ov.assigned_to_username ? ` (${ov.assigned_to_username})` : "";
+        ovLayer.bindTooltip(`Overlap: ${ov.package_name}${who}`, { sticky: true });
+        ovLayer.bindPopup(`<div style="font-size:12px;"><strong>&#9888; Overlapping Area</strong><br/>Previous Tile: ${ov.package_name}<br/>Surveyor: ${ov.assigned_to_username || "-"}</div>`);
+        ovLayer.addTo(assignMapLayers);
+        if (boundsGroup) ovLayer.addTo(boundsGroup);
+      });
+      (src.existing_trees || []).forEach((t) => {
+        const marker = L.circleMarker([t.latitude, t.longitude], {
+          radius: 7,
+          color: isResurvey ? "#b45309" : "#334155",
+          weight: 2,
+          fillColor: isResurvey ? "#f59e0b" : "#94a3b8",
+          fillOpacity: 0.94,
+        });
+        const prefix = isResurvey ? "Resurvey Tree" : "Already Surveyed";
+        marker.bindTooltip(`${prefix}: ${t.tree_tag_id} (${t.species_name}) • ${t.health_status}`, { direction: "top" });
+        marker.bindPopup(
+          `<div style="font-size:12px;line-height:1.45;">
+            <strong>${isResurvey ? "&#128260; Resurvey Tree (Update Health)" : "&#128274; Already Surveyed Tree"}</strong><br/>
+            Tag: <strong>${t.tree_tag_id}</strong> (#${t.tree_number})<br/>
+            Species: ${t.species_name}<br/>
+            Health: <strong>${t.health_status}</strong> • ${t.approval_status}<br/>
+            Height: ${t.height_m || "-"}m • Girth: ${t.trunk_girth_cm || "-"}cm<br/>
+            Surveyor: <strong>${t.surveyor_username || "-"}</strong>
+          </div>`
+        );
+        marker.addTo(assignMapLayers);
+      });
     }
 
     function addCutPackageLayer(pkg, labelPrefix, boundsGroup) {
@@ -491,7 +536,26 @@
         dlBox.appendChild(jsonBtn);
         dlBox.appendChild(previewBtn);
       }
-      showAlert(alertBox, "success", `Manifest generated (${data.species_count} species, schema ${data.form_schema_version}).`);
+      if (data.tile_package) {
+        const pkg = data.tile_package;
+        const tm = pkg.tile_manifest || {};
+        showCutAreaOnMap(pkg.package_name || data.assignment.title, tm.bbox || pkg.bbox, tm.polygons_geojson, [
+          {
+            package_name: pkg.package_name,
+            total_tiles: pkg.total_tiles,
+            bbox: tm.bbox || pkg.bbox,
+            cropped_bbox: tm.cropped_bbox,
+            cropped_preview_url: tm.cropped_preview_url,
+            polygons_geojson: tm.polygons_geojson,
+          },
+        ], false);
+        drawOverlapContextOnMap(data);
+      }
+      showAlert(
+        alertBox,
+        "success",
+        `Manifest generated (${data.species_count} species • ${data.existing_trees_count || 0} already-surveyed trees • ${data.overlapping_tiles_count || 0} overlapping zones).`
+      );
     }
 
     function resetForm() {
@@ -502,6 +566,7 @@
       document.getElementById("assignTitleInput").value = "";
       document.getElementById("assignUserSelect").value = "";
       document.getElementById("assignTilePkgSelect").value = "";
+      document.getElementById("assignTypeSelect").value = "NEW_SURVEY";
       document.getElementById("assignStatusSelect").value = "ACTIVE";
       document.getElementById("assignVersionInput").value = "1.0.0";
       document.getElementById("assignStartInput").value = "";
@@ -515,6 +580,7 @@
       document.getElementById("cancelEditAssignBtn").classList.remove("hidden");
       document.getElementById("assignTitleInput").value = a.title;
       document.getElementById("assignUserSelect").value = a.assigned_to || "";
+      document.getElementById("assignTypeSelect").value = a.assignment_type || "NEW_SURVEY";
       document.getElementById("assignStatusSelect").value = a.status;
       document.getElementById("assignVersionInput").value = a.package_version || "1.0.0";
       document.getElementById("assignStartInput").value = a.start_date || "";
@@ -542,10 +608,13 @@
         const firstPkg = (a.tile_packages && a.tile_packages.length) ? a.tile_packages[0] : null;
         const assigneeLabel = (a.assigned_to_role || "").toLowerCase() === "supervisor" ? "Supervisor" : "Surveyor";
         const hasGeom = Boolean(firstPkg || a.area_bbox);
+        const typeBadge = a.assignment_type === "RESURVEY"
+          ? '<span class="status-pill" style="background:#fef3c7;color:#b45309;margin-right:6px;">RESURVEY</span>'
+          : "";
         div.innerHTML = `
           <div class="assign-top">
             <strong style="font-size:15px;">${a.title}</strong>
-            <span class="status-pill status-${a.status}">${a.status}</span>
+            <div>${typeBadge}<span class="status-pill status-${a.status}">${a.status}</span></div>
           </div>
           <div style="font-size:12.5px;color:#475569;">
             ${assigneeLabel}: <strong>${a.assigned_to_username}</strong> (${a.assigned_to_email})${a.assigned_by_username ? ` • Assigned by: <strong>${a.assigned_by_username}</strong>` : ""}${a.area_name ? ` • Area: <strong>${a.area_name}</strong> ${a.area_code ? `(${a.area_code})` : ""}` : ""}
@@ -620,6 +689,7 @@
         title: document.getElementById("assignTitleInput").value.trim(),
         assigned_to_id: parseInt(document.getElementById("assignUserSelect").value, 10),
         tile_package_id: document.getElementById("assignTilePkgSelect").value || null,
+        assignment_type: document.getElementById("assignTypeSelect").value || "NEW_SURVEY",
         status: document.getElementById("assignStatusSelect").value,
         package_version: document.getElementById("assignVersionInput").value.trim() || "1.0.0",
         start_date: document.getElementById("assignStartInput").value || null,
@@ -665,6 +735,7 @@
       tiles.forEach((t) => {
         const labelPrefix = `${t.assignment_title}${t.assigned_to_username ? ` (${t.assigned_to_username})` : ""}`;
         addCutPackageLayer(t, labelPrefix, boundsGroup);
+        drawOverlapContextOnMap(t, boundsGroup);
       });
       document.getElementById("mapPreviewTitle").textContent =
         `All Assigned Tiles (${data.total_tile_packages} packages • ${data.total_tiles} tiles)`;

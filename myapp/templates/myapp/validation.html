@@ -293,48 +293,48 @@
 
     async function submitDecision(tree, decision, reason) {
       hideAlert(alertBox);
-      if (decision === "REJECT" && !reason.trim()) {
-        showAlert(alertBox, "error", "Please enter a reason when rejecting an observation.");
-        return;
-      }
-      const res = await authFetch(`/api/v1/validation/${tree.id}/decision/`, {
-        method: "POST",
-        body: JSON.stringify({
-          decision,
-          reason: reason.trim(),
-          version: tree.version,
-        }),
-      });
-      if (!res) return;
-      const json = await res.json();
-      if (!res.ok) {
-        showAlert(alertBox, "error", (json.error && json.error.message) || "Failed to record decision.");
-        return;
-      }
-      showAlert(alertBox, "success", `Updated ${tree.tree_tag_id} -> ${json.data.tree.approval_status}`);
-      await loadQueue();
-    }
-
-    function renderQueue(items) {
-      const box = document.getElementById("queueList");
-      box.innerHTML = "";
-      if (!items.length) {
-        box.innerHTML = '<div style="padding:26px;text-align:center;color:#64748b;">No tree observations in this validation bucket.</div>';
-        return;
+        if (decision === "REJECT" && !reason.trim()) {
+          showAlert(alertBox, "error", "Please enter a reason when rejecting an observation.");
+          return;
+        }
+        const res = await authFetch(`/api/v1/validation/${tree.id}/decision/`, {
+          method: "POST",
+          body: JSON.stringify({
+            decision,
+            reason: reason.trim(),
+            version: tree.version,
+          }),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!res.ok) {
+          showAlert(alertBox, "error", (json.error && json.error.message) || "Failed to record decision.");
+          return;
+        }
+        showAlert(alertBox, "success", `Updated ${tree.tree_tag_id} -> ${json.data.tree.approval_status}`);
+        await loadQueue();
       }
 
-      items.forEach((t) => {
-        const card = document.createElement("div");
-        card.className = "tree-val-card";
-        const photosHtml = (t.photos || [])
-          .filter((p) => p.file_url)
-          .map((p) => `<img src="${p.file_url}" alt="${p.original_filename}" />`)
-          .join("");
-        const historyHtml = (t.validation_decisions || [])
-          .map((d) => `<div style="font-size:11.5px;color:#475569;">Rev ${d.revision}: <strong>${d.decision}</strong> by ${d.reviewer_username} (${d.reason || "No comment"})</div>`)
-          .join("");
+      function renderQueue(items) {
+        const box = document.getElementById("queueList");
+        box.innerHTML = "";
+        if (!items.length) {
+          box.innerHTML = '<div style="padding:26px;text-align:center;color:#64748b;">No tree observations in this validation bucket.</div>';
+          return;
+        }
 
-        card.innerHTML = `
+        items.forEach((t) => {
+          const card = document.createElement("div");
+          card.className = "tree-val-card";
+          const photosHtml = (t.photos || [])
+            .filter((p) => p.file_url)
+            .map((p) => `<img src="${p.file_url}" alt="${p.original_filename}" />`)
+            .join("");
+          const historyHtml = (t.validation_decisions || [])
+            .map((d) => `<div style="font-size:11.5px;color:#475569;">Rev ${d.revision}: <strong>${d.decision}</strong> by ${d.reviewer_username} (${d.reason || "No comment"})</div>`)
+            .join("");
+
+          card.innerHTML = `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
             <div>
               <strong style="font-size:15.5px;">${t.tree_tag_id} (#${t.tree_number})</strong>
@@ -361,31 +361,31 @@
             <button type="button" class="dec-btn dec-reject">Reject</button>
           </div>
         `;
-        const reasonInput = card.querySelector(".reason-input");
-        card.querySelector(".dec-approve").addEventListener("click", () => submitDecision(t, "APPROVE", reasonInput.value));
-        card.querySelector(".dec-reject").addEventListener("click", () => submitDecision(t, "REJECT", reasonInput.value));
-        box.appendChild(card);
+          const reasonInput = card.querySelector(".reason-input");
+          card.querySelector(".dec-approve").addEventListener("click", () => submitDecision(t, "APPROVE", reasonInput.value));
+          card.querySelector(".dec-reject").addEventListener("click", () => submitDecision(t, "REJECT", reasonInput.value));
+          box.appendChild(card);
+        });
+      }
+
+      async function loadQueue() {
+        const res = await authFetch(`/api/v1/validation/queue/?approval_status=${encodeURIComponent(currentStatus)}`);
+        if (!res || !res.ok) return;
+        const json = await res.json();
+        renderQueue((json.data && json.data.results) || []);
+      }
+
+      document.querySelectorAll("#statusTabs .tab-pill").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("#statusTabs .tab-pill").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          currentStatus = btn.dataset.status;
+          loadQueue();
+        });
       });
-    }
 
-    async function loadQueue() {
-      const res = await authFetch(`/api/v1/validation/queue/?approval_status=${encodeURIComponent(currentStatus)}`);
-      if (!res || !res.ok) return;
-      const json = await res.json();
-      renderQueue((json.data && json.data.results) || []);
-    }
-
-    document.querySelectorAll("#statusTabs .tab-pill").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll("#statusTabs .tab-pill").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        currentStatus = btn.dataset.status;
-        loadQueue();
-      });
-    });
-
-    document.getElementById("refreshQueueBtn").addEventListener("click", loadQueue);
-    loadQueue();
-  })();
+      document.getElementById("refreshQueueBtn").addEventListener("click", loadQueue);
+      loadQueue();
+    }) ();
 </script>
 {% endblock %}

@@ -33,6 +33,37 @@
     background: #0284c7;
     color: #ffffff;
   }
+
+  .free-coord-pill {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    z-index: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(15, 23, 42, 0.88);
+    color: #f8fafc;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 10px;
+    padding: 6px 11px;
+    font-size: 12px;
+    font-weight: 600;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.28);
+  }
+
+  .free-coord-copy {
+    border: none;
+    background: #16a34a;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: inherit;
+  }
 </style>
 
 <script>
@@ -122,6 +153,56 @@
       switcher.appendChild(btn);
     });
     host.appendChild(switcher);
+
+    // Bottom-left Live & Click Lat/Lon Coordinate Pill (works on all Admin, Supervisor & Surveyor maps)
+    const existingCoord = host.querySelector(".free-coord-pill");
+    if (existingCoord) existingCoord.remove();
+
+    const coordPill = document.createElement("div");
+    coordPill.className = "free-coord-pill";
+    coordPill.innerHTML = `<span class="coord-text">Click map for Lat / Lon</span><button type="button" class="free-coord-copy" style="display:none;">Copy</button>`;
+    host.appendChild(coordPill);
+
+    const coordTextEl = coordPill.querySelector(".coord-text");
+    const copyBtn = coordPill.querySelector(".free-coord-copy");
+    let lastClickedCoord = "";
+
+    coordPill.addEventListener("click", (ev) => ev.stopPropagation());
+    copyBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (!lastClickedCoord) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(lastClickedCoord);
+      }
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => { copyBtn.textContent = "Copy"; }, 1200);
+    });
+
+    map.on("mousemove", (ev) => {
+      if (lastClickedCoord) return;
+      coordTextEl.textContent = `Lat: ${ev.latlng.lat.toFixed(6)} • Lon: ${ev.latlng.lng.toFixed(6)}`;
+    });
+
+    map.on("click", (ev) => {
+      const lat = ev.latlng.lat.toFixed(6);
+      const lng = ev.latlng.lng.toFixed(6);
+      lastClickedCoord = `${lat}, ${lng}`;
+      coordTextEl.textContent = `Clicked: ${lat}, ${lng}`;
+      copyBtn.style.display = "inline-block";
+
+      // Skip opening popup while actively drawing a polygon/box on Tile Cutter
+      if (el.classList.contains("drawing-mode")) return;
+      L.popup({ closeButton: true, autoPan: false })
+        .setLatLng(ev.latlng)
+        .setContent(
+          `<div style="font-size:12.5px;line-height:1.45;font-family:ui-monospace,monospace;">
+            <strong>Selected Coordinates</strong><br/>
+            Lat: <strong>${lat}</strong><br/>
+            Lon: <strong>${lng}</strong>
+          </div>`
+        )
+        .openOn(map);
+    });
 
     return map;
   };
