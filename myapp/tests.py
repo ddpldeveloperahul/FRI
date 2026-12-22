@@ -961,7 +961,7 @@ class TreeCensusV1APITests(APITestCase):
             reverse("v1-trees"),
             {
                 "tree_tag_id": "TREE-DEL-2026-777",
-                "tree_number": "101",
+                "tree_number": "777",
                 "species_id": devdar.id,
                 "health_status": "Moderate",
                 "health_notes": "Minor bark peeling near base",
