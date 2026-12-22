@@ -12,20 +12,28 @@ A full-stack **Django + GeoDjango + PostGIS** backend and web dashboard for larg
   - **Surveyor:** Personal dashboard, reporting supervisor card, assigned cut tiles map view, live GPS ping, offline sync, and notification bell.
 - **GeoTIFF Upload & Real Sub-Tile Cutting**
   - Upload `.tif` / `.tiff` rasters processed via GeoDjango `GDALRaster` with downsampled PNG previews and automatic PostGIS spatial area detection.
-  - Draw **multi-polygon** or bounding-box cuts directly over uploaded GeoTIFFs on an interactive Leaflet map (Esri Satellite / Carto Voyager basemaps).
+  - Draw **multi-polygon** or bounding-box cuts directly over uploaded GeoTIFFs on an interactive Leaflet map (Esri Satellite / Carto Voyager basemaps) with **Surveyed Trees overlay** (`Hide/Show Surveyed Trees` toggle) and **click-to-inspect Lat/Lon + Copy** pill on every map.
   - Crops the real source GeoTIFF into **transparent polygon-masked PNG sub-tiles** (`media/tile_cuts/`).
   - Deduplicates identical BBox overlays and keeps saved cuts visible across page refreshes with per-TIFF cut counters.
+- **Full-Polygon Overlap & Duplicate Protection (Offline + Online)**
+  - `download-manifest`, `?type=json`, `map-tiles/`, and `tile-packages/` automatically compute PostGIS full-polygon intersections (`existing_trees` + `overlapping_tiles`) with zero meter limits.
+  - Displays red overlap zones and grey already-surveyed tree markers on assignment maps to prevent duplicate fieldwork.
+- **Resurvey Mode (`NEW_SURVEY` vs `RESURVEY`)**
+  - Supervisors & Admins can assign full tiles or cropped sub-areas with `assignment_type = "RESURVEY"` (e.g. post-fire or annual re-audit).
+  - Manifests preload full tree attributes (`id`, `tree_tag_id`, `species_id`, `height_m`, `trunk_girth_cm`, `health_status`, `version`) for offline editing; Amber map pins highlight resurvey targets.
+  - Supports **25-record chunked offline sync** with `"operation": "UPDATE"` + `target_tree_id` while preserving full `AuditEvent` history.
 - **Real Offline MBTiles & Manifest Generation**
   - Downloads valid **MBTiles 1.3** SQLite containers with real **256×256 RGBA PNG tiles** packed in TMS row order (`tiles` table + `tile_index`, `metadata`, `tile_cut_index`).
-  - Also serves structured JSON manifests (`cropped_preview_url`, `cropped_bbox`, `polygons_geojson`, zoom levels, SHA-256 checksum) for mobile apps (MapLibre / OSMDroid / Google Maps `GroundOverlay`).
+  - Also serves structured JSON manifests (`cropped_preview_url`, `cropped_bbox`, `polygons_geojson`, `existing_trees`, `overlapping_tiles`, zoom levels, SHA-256 checksum) for mobile apps (MapLibre / OSMDroid / Google Maps `GroundOverlay`).
 - **In-App Notifications & Bell Dropdown**
-  - Automatically creates `TILE_ASSIGNED` / `ASSIGNMENT_UPDATED` notifications when an Admin or Supervisor assigns or updates a tile survey.
-  - Sticky top-navbar bell icon with live unread badge, dropdown preview, mark-read, and mark-all-read actions (for Supervisors & Surveyors).
-- **Survey Management, Media Upload & Offline Sync**
-  - 91 pre-seeded Indian tree species + custom species support.
-  - Chunked offline SQLite sync batches with deduplication & idempotency.
-  - 3-step photo upload sessions with SHA-256 verification.
-  - Live surveyor GPS tracking (`/tracking/ping/`, `/live/`, `/history/`).
+  - Automatically creates `TILE_ASSIGNED` / `ASSIGNMENT_UPDATED` notifications (tagged `[RESURVEY]` when applicable) when an Admin or Supervisor assigns or updates a tile survey.
+  - Sticky top-navbar bell icon with live unread badge, unread-only dropdown (`?is_read=false`), `Read` (clears immediately), and `Mark All Read` actions (for Supervisors & Surveyors).
+- **Survey Management, Validation, Media Upload & Auth**
+  - 91 pre-seeded Indian tree species + custom species support, duplicate `tree_number` / `tree_tag_id` validation (`400 Bad Request`).
+  - Streamlined Validation Queue (`Approve` / `Reject`).
+  - Chunked offline SQLite sync batches (`CREATE` & `UPDATE`) with deduplication & idempotency.
+  - 3-step photo upload sessions with SHA-256 verification and live surveyor GPS tracking (`/tracking/ping/`, `/live/`, `/history/`).
+  - Branded HTML 6-digit email OTP password recovery (`verify-otp` returns `"status": "successful"`).
 - **CI/CD Pipeline**
   - GitHub Actions workflow (`.github/workflows/ci-cd.yml`) spinning up `postgis/postgis:15-3.4`, installing GDAL/GEOS/PROJ, running `check`, `makemigrations --check`, `migrate`, and the full test suite (`20/20` passing), with optional SSH deployment.
 
@@ -49,7 +57,7 @@ fri_project/
 │   ├── settings.py
 │   └── urls.py
 ├── myapp/                        # Core app (models, API views, services, templates)
-│   ├── migrations/               # Database migrations (0001 → 0016)
+│   ├── migrations/               # Database migrations (0001 → 0017)
 │   ├── templates/myapp/          # Role dashboards, GIS map, tile cutter, assignments, bell UI
 │   ├── models.py
 │   ├── permissions.py
@@ -158,12 +166,13 @@ Authorization: Bearer <access_token>
 
 ---
 
-## Mobile App (Flutter / Android) Offline Map Integration
+## Mobile App (Flutter / Android) Offline Map & Resurvey Integration
 
 1. Authenticate via `POST /api/mobile/v1/auth/login/` and store the JWT `access` token.
-2. Fetch assigned cut tiles via `GET /api/mobile/v1/assignments/map-tiles/?status=ACTIVE`.
-3. Download the offline map file via `GET /api/mobile/v1/gis/tile-packages/<package_id>/download/?type=mbtiles` and save it to local app storage.
+2. Fetch assigned cut tiles via `GET /api/mobile/v1/assignments/map-tiles/?status=ACTIVE` (includes `assignment_type`: `NEW_SURVEY` or `RESURVEY`, `existing_trees`, and `overlapping_tiles`).
+3. Download the offline map file via `GET /api/mobile/v1/gis/tile-packages/<package_id>/download/?type=mbtiles` (or `?type=json` for preloaded `existing_trees` + `overlapping_tiles`) and save it to local app storage.
 4. Render offline directly using **MapLibre** (`mbtiles://<local_path>`) or **OSMDroid**, or use `cropped_preview_url` + `cropped_bbox` + `polygons_geojson` for overlay rendering.
+5. Sync collected records in **25-record chunks** via `POST /api/mobile/v1/sync/batches/` (`"operation": "CREATE"` for new surveys, `"operation": "UPDATE"` with `target_tree_id` & `version` for resurveys).
 
 ---
 
