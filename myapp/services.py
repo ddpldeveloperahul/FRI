@@ -1485,6 +1485,108 @@ class TileCutterService:
             "admin_boundaries": AdministrativeAreaService.boundaries_for_bbox(package.bbox),
         }
 
+    @staticmethod
+    def build_mbtiles_bytes(package: OfflineMapPackage) -> bytes:
+        """Build a valid SQLite MBTiles container with metadata & tile index for the cut package."""
+        fd, tmp_path = tempfile.mkstemp(suffix=".mbtiles")
+        os.close(fd)
+        try:
+            conn = sqlite3.connect(tmp_path)
+            cur = conn.cursor()
+            cur.execute("CREATE TABLE metadata (name TEXT, value TEXT);")
+            cur.execute(
+                "CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);"
+            )
+            cur.execute(
+                "CREATE TABLE tile_cut_index (zoom_level INTEGER, x_min INTEGER, x_max INTEGER, y_min INTEGER, y_max INTEGER, tile_count INTEGER);"
+            )
+            bounds_str = ",".join(str(x) for x in package.bbox)
+            center_lon = round((float(package.bbox[0]) + float(package.bbox[2])) / 2.0, 6)
+            center_lat = round((float(package.bbox[1]) + float(package.bbox[3])) / 2.0, 6)
+            meta_rows = [
+                ("name", package.package_name),
+                ("type", "overlay"),
+                ("version", package.package_version),
+                ("description", f"FRI Pan-India Offline Tile Cut: {package.area.full_path if package.area else 'Custom Map Cut'}"),
+                ("format", "png"),
+                ("bounds", bounds_str),
+                ("center", f"{center_lon},{center_lat},{package.max_zoom}"),
+                ("minzoom", str(package.min_zoom)),
+                ("maxzoom", str(package.max_zoom)),
+                ("checksum_sha256", package.checksum),
+                ("licence_id", package.licence_id),
+            ]
+            cur.executemany("INSERT INTO metadata (name, value) VALUES (?, ?);", meta_rows)
+            cur.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS tile_index ON tiles (zoom_level, tile_column, tile_row);"
+            )
+            zoom_levels = package.tile_manifest.get("zoom_levels", [])
+            for zl in zoom_levels:
+                cur.execute(
+                    "INSERT INTO tile_cut_index (zoom_level, x_min, x_max, y_min, y_max, tile_count) VALUES (?, ?, ?, ?, ?, ?);",
+                    (zl["zoom"], zl["x_min"], zl["x_max"], zl["y_min"], zl["y_max"], zl["tile_count"]),
+                )
+
+            # Pack real cropped 256x256 PNG raster tiles (TMS row order) from matching GeoTIFF
+            tm = package.tile_manifest or {}
+            src_raster = None
+            src_id = tm.get("source_raster_id")
+            if src_id:
+                src_raster = UploadedRasterTile.objects.filter(id=src_id).exclude(tiff_file="").first()
+            if not src_raster and package.bbox and len(package.bbox) == 4:
+                c_xmin, c_ymin, c_xmax, c_ymax = [float(v) for v in package.bbox]
+                for cand in UploadedRasterTile.objects.exclude(tiff_file="").order_by("-created_at"):
+                    rb = cand.bbox
+                    if rb and len(rb) == 4 and not (rb[2] < c_xmin or rb[0] > c_xmax or rb[3] < c_ymin or rb[1] > c_ymax):
+                        src_raster = cand
+                        break
+
+            if src_raster and os.path.exists(src_raster.tiff_file.path) and src_raster.bbox and len(src_raster.bbox) == 4:
+                polys_gj = tm.get("polygons_geojson")
+                gdal_r = None
+                try:
+                    gdal_r = GDALRaster(src_raster.tiff_file.path)
+                    packed = 0
+                    max_pack = 64
+                    for zl in zoom_levels:
+                        z = int(zl["zoom"])
+                        for tx in range(int(zl["x_min"]), int(zl["x_max"]) + 1):
+                            for ty in range(int(zl["y_min"]), int(zl["y_max"]) + 1):
+                                if packed >= max_pack:
+                                    break
+                                png_blob = RasterTileService.render_xyz_tile_png(
+                                    gdal_r=gdal_r,
+                                    raster_bbox=src_raster.bbox,
+                                    z=z,
+                                    x=tx,
+                                    y=ty,
+                                    polygons_geojson=polys_gj,
+                                    tile_size=256,
+                                )
+                                if png_blob:
+                                    tms_row = (1 << z) - 1 - ty
+                                    cur.execute(
+                                        "INSERT OR REPLACE INTO tiles (zoom_level, tile_column, tile_row, tile_data) VALUES (?, ?, ?, ?);",
+                                        (z, tx, tms_row, sqlite3.Binary(png_blob)),
+                                    )
+                                    packed += 1
+                            if packed >= max_pack:
+                                break
+                        if packed >= max_pack:
+                            break
+                except Exception:
+                    pass
+                finally:
+                    gdal_r = None
+
+            conn.commit()
+            conn.close()
+            with open(tmp_path, "rb") as fp:
+                return fp.read()
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
 
 class ReportingService:
     """Server-side departmental report builder (JSON, CSV, Excel .xlsx) from PostGIS data."""
@@ -1751,108 +1853,6 @@ class ReportingService:
             zf.writestr("xl/_rels/workbook.xml.rels", wb_rels)
             zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
         return out.getvalue()
-
-    @staticmethod
-    def build_mbtiles_bytes(package: OfflineMapPackage) -> bytes:
-        """Build a valid SQLite MBTiles container with metadata & tile index for the cut package."""
-        fd, tmp_path = tempfile.mkstemp(suffix=".mbtiles")
-        os.close(fd)
-        try:
-            conn = sqlite3.connect(tmp_path)
-            cur = conn.cursor()
-            cur.execute("CREATE TABLE metadata (name TEXT, value TEXT);")
-            cur.execute(
-                "CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);"
-            )
-            cur.execute(
-                "CREATE TABLE tile_cut_index (zoom_level INTEGER, x_min INTEGER, x_max INTEGER, y_min INTEGER, y_max INTEGER, tile_count INTEGER);"
-            )
-            bounds_str = ",".join(str(x) for x in package.bbox)
-            center_lon = round((float(package.bbox[0]) + float(package.bbox[2])) / 2.0, 6)
-            center_lat = round((float(package.bbox[1]) + float(package.bbox[3])) / 2.0, 6)
-            meta_rows = [
-                ("name", package.package_name),
-                ("type", "overlay"),
-                ("version", package.package_version),
-                ("description", f"FRI Pan-India Offline Tile Cut: {package.area.full_path if package.area else 'Custom Map Cut'}"),
-                ("format", "png"),
-                ("bounds", bounds_str),
-                ("center", f"{center_lon},{center_lat},{package.max_zoom}"),
-                ("minzoom", str(package.min_zoom)),
-                ("maxzoom", str(package.max_zoom)),
-                ("checksum_sha256", package.checksum),
-                ("licence_id", package.licence_id),
-            ]
-            cur.executemany("INSERT INTO metadata (name, value) VALUES (?, ?);", meta_rows)
-            cur.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS tile_index ON tiles (zoom_level, tile_column, tile_row);"
-            )
-            zoom_levels = package.tile_manifest.get("zoom_levels", [])
-            for zl in zoom_levels:
-                cur.execute(
-                    "INSERT INTO tile_cut_index (zoom_level, x_min, x_max, y_min, y_max, tile_count) VALUES (?, ?, ?, ?, ?, ?);",
-                    (zl["zoom"], zl["x_min"], zl["x_max"], zl["y_min"], zl["y_max"], zl["tile_count"]),
-                )
-
-            # Pack real cropped 256x256 PNG raster tiles (TMS row order) from matching GeoTIFF
-            tm = package.tile_manifest or {}
-            src_raster = None
-            src_id = tm.get("source_raster_id")
-            if src_id:
-                src_raster = UploadedRasterTile.objects.filter(id=src_id).exclude(tiff_file="").first()
-            if not src_raster and package.bbox and len(package.bbox) == 4:
-                c_xmin, c_ymin, c_xmax, c_ymax = [float(v) for v in package.bbox]
-                for cand in UploadedRasterTile.objects.exclude(tiff_file="").order_by("-created_at"):
-                    rb = cand.bbox
-                    if rb and len(rb) == 4 and not (rb[2] < c_xmin or rb[0] > c_xmax or rb[3] < c_ymin or rb[1] > c_ymax):
-                        src_raster = cand
-                        break
-
-            if src_raster and os.path.exists(src_raster.tiff_file.path) and src_raster.bbox and len(src_raster.bbox) == 4:
-                polys_gj = tm.get("polygons_geojson")
-                gdal_r = None
-                try:
-                    gdal_r = GDALRaster(src_raster.tiff_file.path)
-                    packed = 0
-                    max_pack = 64
-                    for zl in zoom_levels:
-                        z = int(zl["zoom"])
-                        for tx in range(int(zl["x_min"]), int(zl["x_max"]) + 1):
-                            for ty in range(int(zl["y_min"]), int(zl["y_max"]) + 1):
-                                if packed >= max_pack:
-                                    break
-                                png_blob = RasterTileService.render_xyz_tile_png(
-                                    gdal_r=gdal_r,
-                                    raster_bbox=src_raster.bbox,
-                                    z=z,
-                                    x=tx,
-                                    y=ty,
-                                    polygons_geojson=polys_gj,
-                                    tile_size=256,
-                                )
-                                if png_blob:
-                                    tms_row = (1 << z) - 1 - ty
-                                    cur.execute(
-                                        "INSERT OR REPLACE INTO tiles (zoom_level, tile_column, tile_row, tile_data) VALUES (?, ?, ?, ?);",
-                                        (z, tx, tms_row, sqlite3.Binary(png_blob)),
-                                    )
-                                    packed += 1
-                            if packed >= max_pack:
-                                break
-                        if packed >= max_pack:
-                            break
-                except Exception:
-                    pass
-                finally:
-                    gdal_r = None
-
-            conn.commit()
-            conn.close()
-            with open(tmp_path, "rb") as fp:
-                return fp.read()
-        finally:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
 
 
 class RasterTileService:
