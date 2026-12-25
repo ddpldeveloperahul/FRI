@@ -89,6 +89,7 @@ from myapp.services import (
     SyncService,
     TileCutterService,
     RasterTileService,
+    ReportingService,
     TreeObservationService,
     ValidationService,
 )
@@ -130,11 +131,48 @@ class LoginAPIView(APIView):
         serializer = LoginSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         validated = serializer.validated_data
+        user = validated["user"]
+        user.last_login = timezone.now()
+        update_cols = ["last_login"]
+
+        lat = request.data.get("latitude")
+        lon = request.data.get("longitude")
+        bat = request.data.get("battery_pct")
+        if lat is not None and lon is not None:
+            try:
+                user.login_latitude = float(lat)
+                user.login_longitude = float(lon)
+                update_cols.extend(["login_latitude", "login_longitude"])
+                SurveyorLocationLog.objects.create(
+                    surveyor=user,
+                    latitude=lat,
+                    longitude=lon,
+                    battery_pct=int(bat) if bat is not None else None,
+                    is_online=True,
+                )
+            except Exception:
+                pass
+        user.save(update_fields=update_cols)
+        AuditService.record(
+            actor=user,
+            action="USER_LOGIN",
+            entity_type="CustomUser",
+            entity_id=user.id,
+            after_data={
+                "last_login": user.last_login.isoformat() if user.last_login else None,
+                "login_latitude": float(user.login_latitude) if user.login_latitude is not None else None,
+                "login_longitude": float(user.login_longitude) if user.login_longitude is not None else None,
+            },
+            correlation_id=_correlation_id(request),
+        )
 
         return Response(
             {
                 "message": "Login successful.",
-                "user": UserProfileSerializer(validated["user"]).data,
+                "user": UserProfileSerializer(user).data,
+                "last_login": user.last_login.isoformat() if user.last_login else None,
+                "login_latitude": float(user.login_latitude) if user.login_latitude is not None else None,
+                "login_longitude": float(user.login_longitude) if user.login_longitude is not None else None,
                 "tokens": {
                     "refresh": validated["refresh"],
                     "access": validated["access"],
@@ -153,7 +191,49 @@ class LogoutAPIView(APIView):
         serializer = LogoutSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response({"message": "Logged out successfully."}, status=status.HTTP_200_OK)
+        request.user.last_logout = timezone.now()
+        update_cols = ["last_logout"]
+
+        lat = request.data.get("latitude")
+        lon = request.data.get("longitude")
+        bat = request.data.get("battery_pct")
+        if lat is not None and lon is not None:
+            try:
+                request.user.logout_latitude = float(lat)
+                request.user.logout_longitude = float(lon)
+                update_cols.extend(["logout_latitude", "logout_longitude"])
+                SurveyorLocationLog.objects.create(
+                    surveyor=request.user,
+                    latitude=lat,
+                    longitude=lon,
+                    battery_pct=int(bat) if bat is not None else None,
+                    is_online=False,
+                )
+            except Exception:
+                pass
+        request.user.save(update_fields=update_cols)
+        AuditService.record(
+            actor=request.user,
+            action="USER_LOGOUT",
+            entity_type="CustomUser",
+            entity_id=request.user.id,
+            after_data={
+                "last_logout": request.user.last_logout.isoformat() if request.user.last_logout else None,
+                "logout_latitude": float(request.user.logout_latitude) if request.user.logout_latitude is not None else None,
+                "logout_longitude": float(request.user.logout_longitude) if request.user.logout_longitude is not None else None,
+            },
+            correlation_id=_correlation_id(request),
+        )
+
+        return Response(
+            {
+                "message": "Logged out successfully.",
+                "last_logout": request.user.last_logout.isoformat() if request.user.last_logout else None,
+                "logout_latitude": float(request.user.logout_latitude) if request.user.logout_latitude is not None else None,
+                "logout_longitude": float(request.user.logout_longitude) if request.user.logout_longitude is not None else None,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class ProfileAPIView(APIView):
@@ -1165,6 +1245,92 @@ class GeographyHierarchyAPIView(APIView):
 
     def get(self, request):
         areas = AdministrativeArea.objects.select_related("parent", "parent__parent").all()
+        lat_q = (request.query_params.get("lat") or "").strip()
+        lon_q = (request.query_params.get("lon") or "").strip()
+        if lat_q and lon_q:
+            try:
+                lat_val, lon_val = float(lat_q), float(lon_q)
+            except ValueError:
+                return api_error(
+                    code="VALIDATION_ERROR",
+                    message="lat and lon must be valid numbers.",
+                    correlation_id=_correlation_id(request),
+                )
+            from myapp.services import AdministrativeAreaService
+
+            tags = AdministrativeAreaService.resolve_hierarchy_for_point(lon_val, lat_val)
+            ward = tags.get("ward_name") or ""
+            village = tags.get("village_name") or ""
+            return api_success(
+                {
+                    "state_name": tags.get("state_name") or "",
+                    "district_name": tags.get("district_name") or "",
+                    "block_name": tags.get("block_name") or "",
+                    "zone_name": tags.get("zone_name") or "",
+                    "ward_name": ward,
+                    "village_name": village,
+                    "ward_or_village": f"{ward} / {village}" if (ward and village) else (ward or village),
+                    "administrative_area": str(tags["administrative_area"].id) if tags.get("administrative_area") else None,
+                },
+                request_id=_correlation_id(request),
+            )
+
+        district_id = (request.query_params.get("district_id") or "").strip()
+        block_id = (request.query_params.get("block_id") or "").strip()
+        mode = (request.query_params.get("mode") or "").strip().lower()
+
+        if block_id:
+            block = areas.filter(id=block_id, area_type=AdministrativeArea.AreaType.BLOCK).first()
+            if not block:
+                return api_error(
+                    code="NOT_FOUND",
+                    message="Block not found.",
+                    http_status=status.HTTP_404_NOT_FOUND,
+                    correlation_id=_correlation_id(request),
+                )
+            wards = areas.filter(parent_id=block.id, area_type=AdministrativeArea.AreaType.WARD)
+            villages = areas.filter(parent_id=block.id, area_type=AdministrativeArea.AreaType.VILLAGE)
+            return api_success(
+                {
+                    "block": AdministrativeAreaSerializer(block).data,
+                    "wards": AdministrativeAreaSerializer(wards, many=True).data,
+                    "villages": AdministrativeAreaSerializer(villages, many=True).data,
+                },
+                request_id=_correlation_id(request),
+            )
+
+        if district_id:
+            district = areas.filter(id=district_id, area_type=AdministrativeArea.AreaType.DISTRICT).first()
+            if not district:
+                return api_error(
+                    code="NOT_FOUND",
+                    message="District not found.",
+                    http_status=status.HTTP_404_NOT_FOUND,
+                    correlation_id=_correlation_id(request),
+                )
+            blocks = areas.filter(parent_id=district.id, area_type=AdministrativeArea.AreaType.BLOCK)
+            block_ids = list(blocks.values_list("id", flat=True))
+            zones = areas.filter(parent_id=district.id, area_type=AdministrativeArea.AreaType.ZONE)
+            zone_ids = list(zones.values_list("id", flat=True))
+            wards = areas.filter(
+                Q(parent_id=district.id) | Q(parent_id__in=zone_ids) | Q(parent_id__in=block_ids),
+                area_type=AdministrativeArea.AreaType.WARD,
+            )
+            villages = areas.filter(
+                Q(parent_id=district.id) | Q(parent_id__in=block_ids),
+                area_type=AdministrativeArea.AreaType.VILLAGE,
+            )
+            return api_success(
+                {
+                    "district": AdministrativeAreaSerializer(district).data,
+                    "blocks": AdministrativeAreaSerializer(blocks, many=True).data,
+                    "zones": AdministrativeAreaSerializer(zones, many=True).data,
+                    "wards": AdministrativeAreaSerializer(wards, many=True).data,
+                    "villages": AdministrativeAreaSerializer(villages, many=True).data,
+                },
+                request_id=_correlation_id(request),
+            )
+
         area_type = (request.query_params.get("area_type") or "").strip().upper()
         if area_type:
             areas = areas.filter(area_type=area_type)
@@ -1174,6 +1340,32 @@ class GeographyHierarchyAPIView(APIView):
         q = (request.query_params.get("q") or "").strip()
         if q:
             areas = areas.filter(Q(name__icontains=q) | Q(code__icontains=q))
+
+        if mode == "parallel":
+            return api_success(
+                {
+                    "states": AdministrativeAreaSerializer(
+                        areas.filter(area_type=AdministrativeArea.AreaType.STATE), many=True
+                    ).data,
+                    "districts": AdministrativeAreaSerializer(
+                        areas.filter(area_type=AdministrativeArea.AreaType.DISTRICT), many=True
+                    ).data,
+                    "blocks": AdministrativeAreaSerializer(
+                        areas.filter(area_type=AdministrativeArea.AreaType.BLOCK), many=True
+                    ).data,
+                    "zones": AdministrativeAreaSerializer(
+                        areas.filter(area_type=AdministrativeArea.AreaType.ZONE), many=True
+                    ).data,
+                    "wards": AdministrativeAreaSerializer(
+                        areas.filter(area_type=AdministrativeArea.AreaType.WARD), many=True
+                    ).data,
+                    "villages": AdministrativeAreaSerializer(
+                        areas.filter(area_type=AdministrativeArea.AreaType.VILLAGE), many=True
+                    ).data,
+                },
+                request_id=_correlation_id(request),
+            )
+
         return api_success(
             AdministrativeAreaSerializer(areas, many=True).data,
             request_id=_correlation_id(request),
@@ -2425,6 +2617,7 @@ class TilePackageListCreateAPIView(APIView):
                 polygons_geojson=data.get("polygons_geojson"),
                 package_name=data.get("package_name", ""),
                 assignment=assignment,
+                area_hierarchy=data.get("area_hierarchy"),
                 correlation_id=corr_id,
             )
         except DjangoValidationError as exc:
@@ -2449,9 +2642,48 @@ class RasterTileListUploadAPIView(APIView):
 
     permission_classes = [IsSurveyorOrAbove]
 
+    @staticmethod
+    def _parse_supervisor_ids(raw_data):
+        raw_vals = []
+        if hasattr(raw_data, "getlist"):
+            raw_vals = raw_data.getlist("supervisor_ids") or raw_data.getlist("shared_supervisor_ids")
+        if not raw_vals:
+            val = raw_data.get("supervisor_ids") if hasattr(raw_data, "get") else None
+            if val is None and hasattr(raw_data, "get"):
+                val = raw_data.get("shared_supervisor_ids")
+            if isinstance(val, (list, tuple)):
+                raw_vals = list(val)
+            elif isinstance(val, str) and val.strip():
+                s = val.strip()
+                if s.startswith("["):
+                    try:
+                        parsed = json.loads(s)
+                        if isinstance(parsed, list):
+                            raw_vals = parsed
+                    except Exception:
+                        raw_vals = []
+                else:
+                    raw_vals = [p.strip() for p in s.split(",") if p.strip()]
+        ids = []
+        for item in raw_vals:
+            if isinstance(item, str) and "," in item:
+                for sub in item.split(","):
+                    if sub.strip().isdigit():
+                        ids.append(int(sub.strip()))
+            elif str(item).strip().isdigit():
+                ids.append(int(str(item).strip()))
+        return list(dict.fromkeys(ids))
+
     def get(self, request):
         corr_id = _correlation_id(request)
-        qs = UploadedRasterTile.objects.select_related("detected_area", "uploaded_by").all()
+        qs = (
+            UploadedRasterTile.objects.select_related("detected_area", "uploaded_by")
+            .prefetch_related("shared_with_supervisors")
+            .all()
+        )
+        is_admin = bool(request.user.is_superuser or request.user.role in ("admin", "superadmin"))
+        if not is_admin:
+            qs = qs.filter(Q(uploaded_by=request.user) | Q(shared_with_supervisors=request.user)).distinct()
         serializer = UploadedRasterTileSerializer(qs, many=True, context={"request": request})
         return api_success({"results": serializer.data}, request_id=corr_id)
 
@@ -2492,6 +2724,13 @@ class RasterTileListUploadAPIView(APIView):
                 correlation_id=corr_id,
             )
 
+        is_admin = bool(request.user.is_superuser or request.user.role in ("admin", "superadmin"))
+        if is_admin:
+            sup_ids = self._parse_supervisor_ids(request.data)
+            if sup_ids:
+                sups = User.objects.filter(id__in=sup_ids, role="supervisor")
+                raster_obj.shared_with_supervisors.set(sups)
+
         return api_success(
             UploadedRasterTileSerializer(raster_obj, context={"request": request}).data,
             http_status=status.HTTP_201_CREATED,
@@ -2500,9 +2739,34 @@ class RasterTileListUploadAPIView(APIView):
 
 
 class RasterTileDetailAPIView(APIView):
-    """Retrieve or delete an uploaded GeoTIFF/TIFF tile."""
+    """Retrieve, allocate supervisors, or delete an uploaded GeoTIFF/TIFF tile."""
 
     permission_classes = [IsSurveyorOrAbove]
+
+    def patch(self, request, id):
+        corr_id = _correlation_id(request)
+        if not (request.user.is_superuser or request.user.role in ("admin", "superadmin")):
+            return api_error(
+                code="FORBIDDEN",
+                message="Only Admins can allocate GeoTIFF files to supervisors.",
+                http_status=status.HTTP_403_FORBIDDEN,
+                correlation_id=corr_id,
+            )
+        raster_obj = UploadedRasterTile.objects.filter(id=id).first()
+        if not raster_obj:
+            return api_error(
+                code="NOT_FOUND",
+                message="Uploaded TIFF raster not found.",
+                http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        sup_ids = RasterTileListUploadAPIView._parse_supervisor_ids(request.data)
+        sups = User.objects.filter(id__in=sup_ids, role="supervisor")
+        raster_obj.shared_with_supervisors.set(sups)
+        return api_success(
+            UploadedRasterTileSerializer(raster_obj, context={"request": request}).data,
+            request_id=corr_id,
+        )
 
     def delete(self, request, id):
         corr_id = _correlation_id(request)
@@ -2512,6 +2776,14 @@ class RasterTileDetailAPIView(APIView):
                 code="NOT_FOUND",
                 message="Uploaded TIFF raster not found.",
                 http_status=status.HTTP_404_NOT_FOUND,
+                correlation_id=corr_id,
+            )
+        is_admin = bool(request.user.is_superuser or request.user.role in ("admin", "superadmin"))
+        if not is_admin and raster_obj.uploaded_by_id != request.user.id:
+            return api_error(
+                code="FORBIDDEN",
+                message="You can only delete GeoTIFF files that you uploaded.",
+                http_status=status.HTTP_403_FORBIDDEN,
                 correlation_id=corr_id,
             )
         raster_obj.delete()
@@ -2554,6 +2826,152 @@ class TilePackageDetailAPIView(APIView):
             )
         pkg.delete()
         return api_success({"deleted": True, "id": str(id)}, request_id=corr_id)
+
+
+class UserMonitoringAPIView(APIView):
+    """Return all users' monitoring telemetry: last_login, last_logout, latest lat/lon, and battery health."""
+
+    permission_classes = [IsSupervisorOrSuperAdmin]
+
+    @staticmethod
+    def _battery_health_label(pct):
+        if pct is None:
+            return None
+        val = max(0, min(100, int(pct)))
+        return f"{val}%"
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        qs = User.objects.select_related("supervisor").all().order_by("id")
+        is_admin = bool(request.user.is_superuser or getattr(request.user, "role", None) in ("admin", "superadmin"))
+        if not is_admin:
+            qs = qs.filter(Q(id=request.user.id) | Q(supervisor=request.user))
+
+        role_filter = (request.query_params.get("role") or "").strip().lower()
+        if role_filter:
+            qs = qs.filter(role=role_filter)
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(
+                Q(username__icontains=search)
+                | Q(email__icontains=search)
+                | Q(mobile_number__icontains=search)
+            )
+
+        users = list(qs)
+        user_ids = [u.id for u in users]
+        latest_logs = {}
+        for log in SurveyorLocationLog.objects.filter(surveyor_id__in=user_ids).order_by("surveyor_id", "-recorded_at"):
+            if log.surveyor_id not in latest_logs:
+                latest_logs[log.surveyor_id] = log
+
+        results = []
+        for u in users:
+            log = latest_logs.get(u.id)
+            bat = log.battery_pct if log else None
+            results.append(
+                {
+                    "id": u.id,
+                    "username": u.username,
+                    "email": u.email,
+                    "mobile_number": u.mobile_number,
+                    "role": u.role,
+                    "is_active": u.is_active,
+                    "supervisor_username": u.supervisor.username if u.supervisor else None,
+                    "last_login": u.last_login.isoformat() if u.last_login else None,
+                    "login_latitude": float(u.login_latitude) if u.login_latitude is not None else None,
+                    "login_longitude": float(u.login_longitude) if u.login_longitude is not None else None,
+                    "last_logout": u.last_logout.isoformat() if u.last_logout else None,
+                    "logout_latitude": float(u.logout_latitude) if u.logout_latitude is not None else None,
+                    "logout_longitude": float(u.logout_longitude) if u.logout_longitude is not None else None,
+                    # "latitude": float(log.latitude) if log and log.latitude is not None else None,
+                    # "longitude": float(log.longitude) if log and log.longitude is not None else None,
+                    "battery_pct": bat,
+                    "battery_health": self._battery_health_label(bat),
+                    "is_online": log.is_online if log else False,
+                    "last_location_at": log.recorded_at.isoformat() if log and log.recorded_at else None,
+                }
+            )
+
+        return api_success(
+            {
+                "total_users": len(results),
+                "results": results,
+            },
+            request_id=corr_id,
+        )
+
+
+class ReportTemplatesAPIView(APIView):
+    """List available departmental report templates and export formats."""
+
+    permission_classes = [IsSupervisorOrSuperAdmin]
+
+    def get(self, request):
+        corr_id = _correlation_id(request)
+        return api_success(
+            {
+                "templates": ReportingService.TEMPLATES,
+                "formats": ["json", "csv", "xlsx"],
+            },
+            request_id=corr_id,
+        )
+
+
+class ReportExportAPIView(APIView):
+    """Generate and export departmental reports in JSON, CSV, or Excel (.xlsx)."""
+
+    permission_classes = [IsSupervisorOrSuperAdmin]
+
+    def _handle(self, request, params):
+        corr_id = _correlation_id(request)
+        template_key = params.get("template") or "operational_overview"
+        export_fmt = (params.get("format") or "json").strip().lower()
+        date_from = (params.get("date_from") or "").strip()
+        date_to = (params.get("date_to") or "").strip()
+
+        if export_fmt not in ("json", "csv", "xlsx"):
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="format must be one of: json, csv, xlsx.",
+                correlation_id=corr_id,
+            )
+        try:
+            report = ReportingService.generate_report(
+                user=request.user,
+                template_key=template_key,
+                date_from=date_from,
+                date_to=date_to,
+            )
+        except DjangoValidationError as exc:
+            return api_error(
+                code="VALIDATION_ERROR",
+                message="Invalid report request.",
+                field_errors=getattr(exc, "message_dict", {"detail": exc.messages}),
+                correlation_id=corr_id,
+            )
+
+        if export_fmt == "csv":
+            raw = ReportingService.build_csv_bytes(report["headers"], report["rows"])
+            resp = HttpResponse(raw, content_type="text/csv; charset=utf-8")
+            resp["Content-Disposition"] = f'attachment; filename="{report["template"]}_report.csv"'
+            return resp
+        if export_fmt == "xlsx":
+            raw = ReportingService.build_xlsx_bytes(report["template"], report["headers"], report["rows"])
+            resp = HttpResponse(
+                raw,
+                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            resp["Content-Disposition"] = f'attachment; filename="{report["template"]}_report.xlsx"'
+            return resp
+
+        return api_success(report, request_id=corr_id)
+
+    def get(self, request):
+        return self._handle(request, request.query_params)
+
+    def post(self, request):
+        return self._handle(request, request.data)
 
 
 class TilePackageDownloadAPIView(APIView):
@@ -2680,6 +3098,16 @@ def assignments_page(request):
 def validation_page(request):
     """Render the Supervisor Validation & Approval Queue UI."""
     return render(request, "myapp/validation.html")
+
+
+def user_monitoring_page(request):
+    """Render the Admin & Supervisor User Monitoring UI."""
+    return render(request, "myapp/user_monitoring.html")
+
+
+def reports_page(request):
+    """Render the Admin & Supervisor Reports & Exports UI."""
+    return render(request, "myapp/reports.html")
 
 
 def sync_monitor_page(request):

@@ -146,7 +146,6 @@
       <div>
         <h1 style="margin:0;font-size:19px;">Species Catalog, User Roles &amp; Audit Trail</h1>
         <div style="font-size:12px;color:var(--text-muted);">
-          `/api/v1/trees/species/` • `/api/v1/admin/users/` • `/api/v1/audit/events/`
         </div>
       </div>
     </div>
@@ -303,7 +302,7 @@
   <div id="auditTab" class="tab-pane hidden">
     <section class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-        <h2 style="margin:0;font-size:17px;">Append-Only Audit Trail (`/api/v1/audit/events/`)</h2>
+        <h2 style="margin:0;font-size:17px;">Append-Only Audit Trail</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <input id="auditActionInput" type="text" placeholder="Filter action (e.g. TREE_OBSERVATION_CREATED)"
             style="width:260px;padding:7px 10px;font-size:13px;" />
@@ -321,6 +320,8 @@
               <th>Action</th>
               <th>Entity</th>
               <th>Actor</th>
+              <th>Login Time &amp; GPS</th>
+              <th>Logout Time &amp; GPS</th>
               <th>Details</th>
             </tr>
           </thead>
@@ -616,11 +617,19 @@
       tbody.innerHTML = "";
       ((json.data && json.data.results) || []).forEach((ev) => {
         const tr = document.createElement("tr");
+        const hasInGps = ev.actor_login_latitude !== null && ev.actor_login_latitude !== undefined && ev.actor_login_longitude !== null && ev.actor_login_longitude !== undefined;
+        const hasOutGps = ev.actor_logout_latitude !== null && ev.actor_logout_latitude !== undefined && ev.actor_logout_longitude !== null && ev.actor_logout_longitude !== undefined;
+        const inTime = ev.actor_last_login ? new Date(ev.actor_last_login).toLocaleString() : "-";
+        const outTime = ev.actor_last_logout ? new Date(ev.actor_last_logout).toLocaleString() : "-";
+        const inGps = hasInGps ? `<div style="font-size:11px;color:#0f766e;font-family:ui-monospace,monospace;">${Number(ev.actor_login_latitude).toFixed(6)}, ${Number(ev.actor_login_longitude).toFixed(6)}</div>` : "";
+        const outGps = hasOutGps ? `<div style="font-size:11px;color:#b45309;font-family:ui-monospace,monospace;">${Number(ev.actor_logout_latitude).toFixed(6)}, ${Number(ev.actor_logout_longitude).toFixed(6)}</div>` : "";
         tr.innerHTML = `
           <td style="white-space:nowrap;">${(ev.created_at || "").slice(0, 19).replace("T", " ")}</td>
           <td><strong>${ev.action}</strong></td>
           <td>${ev.entity_type}<div style="font-size:11px;color:#64748b;">${ev.entity_id}</div></td>
           <td>${ev.actor_email || "-"}</td>
+          <td style="white-space:nowrap;font-size:12px;">${inTime}${inGps}</td>
+          <td style="white-space:nowrap;font-size:12px;">${outTime}${outGps}</td>
           <td><code style="font-size:11px;">${JSON.stringify(ev.after_data || ev.before_data || {})}</code></td>
         `;
         tbody.appendChild(tr);

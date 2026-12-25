@@ -6,7 +6,9 @@ import sqlite3
 import struct
 import tempfile
 import uuid
+import zipfile
 import zlib
+from xml.sax.saxutils import escape as xml_escape
 from datetime import timedelta
 from decimal import Decimal
 
@@ -108,6 +110,117 @@ class SpatialValidationService:
         return TreeObservation.QualityStatus.PASS
 
 
+class AdministrativeAreaService:
+    """PostGIS spatial auto-tagging and flexible District->Block / District->Zone->Ward resolution."""
+
+    @classmethod
+    def resolve_hierarchy_from_area(cls, area: AdministrativeArea | None) -> dict:
+        result = {
+            "state_name": "",
+            "district_name": "",
+            "block_name": "",
+            "zone_name": "",
+            "ward_name": "",
+            "village_name": "",
+        }
+        node = area
+        seen = set()
+        while node and node.id not in seen:
+            seen.add(node.id)
+            if node.area_type == AdministrativeArea.AreaType.STATE and not result["state_name"]:
+                result["state_name"] = node.name
+            elif node.area_type == AdministrativeArea.AreaType.DISTRICT and not result["district_name"]:
+                result["district_name"] = node.name
+            elif node.area_type == AdministrativeArea.AreaType.BLOCK and not result["block_name"]:
+                result["block_name"] = node.name
+            elif node.area_type == AdministrativeArea.AreaType.ZONE and not result["zone_name"]:
+                result["zone_name"] = node.name
+            elif node.area_type == AdministrativeArea.AreaType.WARD and not result["ward_name"]:
+                result["ward_name"] = node.name
+            elif node.area_type == AdministrativeArea.AreaType.VILLAGE and not result["village_name"]:
+                result["village_name"] = node.name
+            node = node.parent
+        return result
+
+    @classmethod
+    def resolve_hierarchy_for_point(cls, lon: float, lat: float, fallback_area: AdministrativeArea | None = None) -> dict:
+        """Use PostGIS geom__contains to auto-tag District, Block (rural), and Zone/Ward/Village in parallel."""
+        point = Point(float(lon), float(lat), srid=4326)
+        matches = list(
+            AdministrativeArea.objects.select_related("parent", "parent__parent")
+            .filter(geom__contains=point)
+        )
+        priority = {
+            AdministrativeArea.AreaType.VILLAGE: 0,
+            AdministrativeArea.AreaType.WARD: 0,
+            AdministrativeArea.AreaType.BLOCK: 1,
+            AdministrativeArea.AreaType.ZONE: 2,
+            AdministrativeArea.AreaType.DISTRICT: 3,
+            AdministrativeArea.AreaType.STATE: 4,
+        }
+        matches.sort(key=lambda a: priority.get(a.area_type, 99))
+
+        resolved = {
+            "administrative_area": fallback_area,
+            "state_name": "",
+            "district_name": "",
+            "block_name": "",
+            "zone_name": "",
+            "ward_name": "",
+            "village_name": "",
+        }
+        if matches and resolved["administrative_area"] is None:
+            resolved["administrative_area"] = matches[0]
+
+        for area in matches:
+            chain = cls.resolve_hierarchy_from_area(area)
+            for key in ("state_name", "district_name", "block_name", "zone_name", "ward_name", "village_name"):
+                if chain[key] and not resolved[key]:
+                    resolved[key] = chain[key]
+
+        if fallback_area:
+            chain = cls.resolve_hierarchy_from_area(fallback_area)
+            for key in ("state_name", "district_name", "block_name", "zone_name", "ward_name", "village_name"):
+                if chain[key] and not resolved[key]:
+                    resolved[key] = chain[key]
+
+        return resolved
+
+    @classmethod
+    def boundaries_for_bbox(cls, bbox) -> dict:
+        """Return lightweight GeoJSON FeatureCollection of AdministrativeAreas intersecting bbox for offline maps."""
+        if not bbox or len(bbox) != 4:
+            return {"type": "FeatureCollection", "features": []}
+        xmin, ymin, xmax, ymax = [float(v) for v in bbox]
+        poly_wkt = f"POLYGON(({xmin} {ymin}, {xmax} {ymin}, {xmax} {ymax}, {xmin} {ymax}, {xmin} {ymin}))"
+        geos_box = GEOSGeometry(poly_wkt, srid=4326)
+        areas = AdministrativeArea.objects.select_related("parent").filter(geom__intersects=geos_box)
+        features = []
+        for area in areas:
+            geom_json = area.boundary_geojson
+            if not geom_json and area.geom:
+                geom_json = json.loads(area.geom.geojson)
+            if not geom_json:
+                continue
+            features.append(
+                {
+                    "type": "Feature",
+                    "id": str(area.id),
+                    "geometry": geom_json,
+                    "properties": {
+                        "id": str(area.id),
+                        "name": area.name,
+                        "code": area.code,
+                        "area_type": area.area_type,
+                        "parent_id": str(area.parent_id) if area.parent_id else None,
+                        "parent_name": area.parent.name if area.parent else None,
+                        "full_path": area.full_path,
+                    },
+                }
+            )
+        return {"type": "FeatureCollection", "features": features}
+
+
 class TreeObservationService:
     """Transactional service for creating, updating, and scoping TreeObservations."""
 
@@ -118,7 +231,15 @@ class TreeObservationService:
             return qs
         if getattr(user, "role", None) == "supervisor":
             return qs.filter(Q(surveyor__supervisor=user) | Q(surveyor=user))
-        return qs.filter(surveyor=user)
+        # Surveyor sees their own surveys + surveys in tiles/assignments handed over to them
+        cond = Q(surveyor=user) | Q(assignment__assigned_to=user)
+        assigned_pkgs = OfflineMapPackage.objects.filter(assignment__assigned_to=user)
+        for pkg in assigned_pkgs:
+            if pkg.bbox and len(pkg.bbox) == 4:
+                xmin, ymin, xmax, ymax = [float(v) for v in pkg.bbox]
+                box_wkt = f"POLYGON(({xmin} {ymin}, {xmax} {ymin}, {xmax} {ymax}, {xmin} {ymax}, {xmin} {ymin}))"
+                cond |= Q(geom__within=GEOSGeometry(box_wkt, srid=4326))
+        return qs.filter(cond).distinct()
 
     @staticmethod
     def _ensure_survey_session(actor, survey_code: str, survey_type: str, offline_area_name: str, assignment=None):
@@ -165,6 +286,24 @@ class TreeObservationService:
         offline_area_name = (data.get("offline_area_name") or "").strip()
         if not offline_area_name and administrative_area:
             offline_area_name = administrative_area.full_path
+
+        # PostGIS spatial auto-tagging of District / Block (rural) & Zone / Ward (urban)
+        spatial_tags = AdministrativeAreaService.resolve_hierarchy_for_point(
+            float(lon), float(lat), fallback_area=administrative_area
+        )
+        if not administrative_area and spatial_tags["administrative_area"]:
+            administrative_area = spatial_tags["administrative_area"]
+        district_name = (data.get("district_name") or "").strip() or spatial_tags["district_name"]
+        block_name = (data.get("block_name") or "").strip() or spatial_tags["block_name"]
+        zone_name = (data.get("zone_name") or "").strip() or spatial_tags["zone_name"]
+        ward_name = (data.get("ward_name") or "").strip() or spatial_tags["ward_name"]
+        village_name = (data.get("village_name") or "").strip() or spatial_tags["village_name"]
+        if not offline_area_name and administrative_area:
+            offline_area_name = administrative_area.full_path
+        elif not offline_area_name:
+            parts = [p for p in (district_name, block_name, zone_name, ward_name, village_name) if p]
+            if parts:
+                offline_area_name = " > ".join(parts)
 
         # Secondary duplicate guard: same surveyor + same survey_code + same tree_tag_id
         if data.get("survey_code"):
@@ -251,6 +390,11 @@ class TreeObservationService:
                     gps_samples=data.get("gps_samples") or [],
                     coordinate_quality_status=quality_status,
                     offline_area_name=offline_area_name,
+                    district_name=district_name,
+                    block_name=block_name,
+                    zone_name=zone_name,
+                    ward_name=ward_name,
+                    village_name=village_name,
                     remarks=data.get("remarks", ""),
                     is_physically_marked=bool(data.get("is_physically_marked", False)),
                     general_survey_data=data.get("general_survey_data") or {},
@@ -353,6 +497,11 @@ class TreeObservationService:
             "horizontal_accuracy_m",
             "satellites_used",
             "offline_area_name",
+            "district_name",
+            "block_name",
+            "zone_name",
+            "ward_name",
+            "village_name",
             "remarks",
             "is_physically_marked",
             "general_survey_data",
@@ -361,6 +510,23 @@ class TreeObservationService:
         for field in updatable_fields:
             if field in data:
                 setattr(tree, field, data[field])
+
+        if "latitude" in data or "longitude" in data:
+            spatial_tags = AdministrativeAreaService.resolve_hierarchy_for_point(
+                float(tree.longitude), float(tree.latitude), fallback_area=tree.administrative_area
+            )
+            if not tree.administrative_area and spatial_tags["administrative_area"]:
+                tree.administrative_area = spatial_tags["administrative_area"]
+            if "district_name" not in data and spatial_tags["district_name"]:
+                tree.district_name = spatial_tags["district_name"]
+            if "block_name" not in data and spatial_tags["block_name"]:
+                tree.block_name = spatial_tags["block_name"]
+            if "zone_name" not in data and spatial_tags["zone_name"]:
+                tree.zone_name = spatial_tags["zone_name"]
+            if "ward_name" not in data and spatial_tags["ward_name"]:
+                tree.ward_name = spatial_tags["ward_name"]
+            if "village_name" not in data and spatial_tags["village_name"]:
+                tree.village_name = spatial_tags["village_name"]
 
         tree.version += 1
 
@@ -751,6 +917,10 @@ class SurveyAssignmentService:
             raise ValidationError({"assigned_to_id": "Active target user not found."})
         cls._validate_assignee_for_actor(actor, assignee)
 
+        previous_assignee = None
+        if tile_pkg is not None and tile_pkg.assignment and tile_pkg.assignment.assigned_to_id != assignee.id:
+            previous_assignee = tile_pkg.assignment.assigned_to
+
         with transaction.atomic():
             assignment = SurveyAssignment.objects.create(
                 title=data["title"].strip(),
@@ -758,6 +928,7 @@ class SurveyAssignmentService:
                 area=area,
                 assigned_to=assignee,
                 assigned_by=actor if getattr(actor, "is_authenticated", False) else None,
+                previous_assigned_to=previous_assignee,
                 status=data.get("status", SurveyAssignment.Status.ACTIVE),
                 package_version=data.get("package_version", "1.0.0"),
                 start_date=data.get("start_date"),
@@ -815,6 +986,8 @@ class SurveyAssignmentService:
             if not assignee:
                 raise ValidationError({"assigned_to_id": "Active target user not found."})
             cls._validate_assignee_for_actor(actor, assignee)
+            if assignment.assigned_to_id != assignee.id:
+                assignment.previous_assigned_to = assignment.assigned_to
             assignment.assigned_to = assignee
         tile_pkg = None
         if data.get("tile_package_id"):
@@ -1056,6 +1229,7 @@ class TileCutterService:
         polygons_geojson: dict | None = None,
         package_name: str = "",
         assignment: SurveyAssignment | None = None,
+        area_hierarchy: dict | None = None,
         correlation_id: str = "",
     ) -> OfflineMapPackage:
         bbox = bbox_override or (area.get_bbox() if area else None)
@@ -1099,10 +1273,47 @@ class TileCutterService:
         pkg_name = (package_name or "").strip() or f"{area_label} (z{min_zoom}-z{max_zoom})"
         pkg_version = f"1.0.{int(timezone.now().timestamp())}"
 
+        clon = (float(bbox[0]) + float(bbox[2])) / 2.0
+        clat = (float(bbox[1]) + float(bbox[3])) / 2.0
+        spatial_tags = AdministrativeAreaService.resolve_hierarchy_for_point(clon, clat, fallback_area=area)
+        provided = area_hierarchy if isinstance(area_hierarchy, dict) else {}
+        resolved_hierarchy = {
+            "state_name": (provided.get("state_name") or "").strip() or spatial_tags.get("state_name") or "",
+            "district_name": (provided.get("district_name") or "").strip() or spatial_tags.get("district_name") or "",
+            "block_name": (provided.get("block_name") or "").strip() or spatial_tags.get("block_name") or "",
+            "zone_name": (provided.get("zone_name") or "").strip() or spatial_tags.get("zone_name") or "",
+            "ward_name": (provided.get("ward_name") or "").strip() or spatial_tags.get("ward_name") or "",
+            "village_name": (provided.get("village_name") or "").strip() or spatial_tags.get("village_name") or "",
+        }
+        ward_or_vil = (
+            (provided.get("ward_or_village") or "").strip()
+            or (
+                f"{resolved_hierarchy['ward_name']} / {resolved_hierarchy['village_name']}"
+                if (resolved_hierarchy["ward_name"] and resolved_hierarchy["village_name"])
+                else (resolved_hierarchy["ward_name"] or resolved_hierarchy["village_name"])
+            )
+        )
+        resolved_hierarchy["ward_or_village"] = ward_or_vil
+        if area_full_path == "Custom Map Cut":
+            parts = [
+                p
+                for p in (
+                    resolved_hierarchy["state_name"],
+                    resolved_hierarchy["district_name"],
+                    resolved_hierarchy["block_name"],
+                    resolved_hierarchy["zone_name"],
+                    ward_or_vil,
+                )
+                if p
+            ]
+            if parts:
+                area_full_path = " > ".join(parts)
+
         manifest_core = {
             "area_id": str(area.id) if area else None,
             "area_code": area_code,
             "area_full_path": area_full_path,
+            "area_hierarchy": resolved_hierarchy,
             "bbox": bbox,
             "polygons_geojson": polygons_geojson,
             "min_zoom": min_zoom,
@@ -1271,7 +1482,275 @@ class TileCutterService:
             "existing_trees": existing_trees,
             "overlapping_tiles_count": len(overlapping_tiles),
             "overlapping_tiles": overlapping_tiles,
+            "admin_boundaries": AdministrativeAreaService.boundaries_for_bbox(package.bbox),
         }
+
+
+class ReportingService:
+    """Server-side departmental report builder (JSON, CSV, Excel .xlsx) from PostGIS data."""
+
+    TEMPLATES = [
+        {"key": "operational_overview", "label": "Operational Overview"},
+        {"key": "area_summary", "label": "District / Ward / Zone Summary"},
+        {"key": "species_analysis", "label": "Species Analysis"},
+        {"key": "health_analysis", "label": "Tree Health Analysis"},
+        {"key": "surveyor_activity", "label": "Surveyor Activity"},
+        {"key": "gps_quality", "label": "GPS Quality Report"},
+    ]
+
+    @classmethod
+    def generate_report(cls, user, template_key: str, date_from: str = "", date_to: str = ""):
+        from django.db.models import Avg, Count
+
+        qs = TreeObservationService.scoped_queryset_for_user(user)
+        if date_from:
+            qs = qs.filter(captured_at__date__gte=date_from)
+        if date_to:
+            qs = qs.filter(captured_at__date__lte=date_to)
+
+        key = (template_key or "operational_overview").strip().lower()
+
+        if key == "operational_overview":
+            headers = ["Metric", "Value"]
+            rows = [
+                ["Total Tree Surveys", qs.count()],
+                ["Approved", qs.filter(approval_status=TreeObservation.ApprovalStatus.APPROVED).count()],
+                ["Pending Review", qs.filter(approval_status=TreeObservation.ApprovalStatus.PENDING_REVIEW).count()],
+                ["Rejected", qs.filter(approval_status=TreeObservation.ApprovalStatus.REJECTED).count()],
+                ["Healthy Trees", qs.filter(health_status=TreeObservation.HealthStatus.HEALTHY).count()],
+                ["Moderate Trees", qs.filter(health_status=TreeObservation.HealthStatus.MODERATE).count()],
+                ["Poor Trees", qs.filter(health_status=TreeObservation.HealthStatus.POOR).count()],
+                ["Dead Trees", qs.filter(health_status=TreeObservation.HealthStatus.DEAD).count()],
+                ["Active Assignments", SurveyAssignment.objects.filter(status=SurveyAssignment.Status.ACTIVE).count()],
+                ["Cut Tile Packages", OfflineMapPackage.objects.count()],
+            ]
+        elif key == "area_summary":
+            headers = [
+                "State",
+                "District",
+                "Block",
+                "Ward / Village",
+                "Zone",
+                "Total Trees",
+                "Approved",
+                "Pending Review",
+                "Healthy",
+            ]
+            buckets = {}
+            for tree in qs.select_related(
+                "administrative_area",
+                "administrative_area__parent",
+                "administrative_area__parent__parent",
+                "administrative_area__parent__parent__parent",
+            ):
+                area_tags = AdministrativeAreaService.resolve_hierarchy_from_area(tree.administrative_area)
+                state_name = area_tags["state_name"]
+                if not state_name and tree.offline_area_name and ">" in tree.offline_area_name:
+                    state_name = tree.offline_area_name.split(">")[0].strip()
+                district_name = tree.district_name or area_tags["district_name"] or "-"
+                block_name = tree.block_name or area_tags["block_name"] or "-"
+                ward_name = tree.ward_name or area_tags["ward_name"]
+                village_name = tree.village_name or area_tags["village_name"]
+                ward_or_village = (
+                    f"{ward_name} / {village_name}"
+                    if (ward_name and village_name)
+                    else (ward_name or village_name or "-")
+                )
+                zone_name = tree.zone_name or area_tags["zone_name"] or "-"
+                state_label = state_name or "-"
+
+                bkey = (state_label, district_name, block_name, ward_or_village, zone_name)
+                if bkey not in buckets:
+                    buckets[bkey] = {"total": 0, "approved": 0, "pending": 0, "healthy": 0}
+                b = buckets[bkey]
+                b["total"] += 1
+                if tree.approval_status == TreeObservation.ApprovalStatus.APPROVED:
+                    b["approved"] += 1
+                if tree.approval_status == TreeObservation.ApprovalStatus.PENDING_REVIEW:
+                    b["pending"] += 1
+                if tree.health_status == TreeObservation.HealthStatus.HEALTHY:
+                    b["healthy"] += 1
+
+            sorted_items = sorted(buckets.items(), key=lambda kv: kv[1]["total"], reverse=True)
+            rows = [
+                [
+                    bkey[0],
+                    bkey[1],
+                    bkey[2],
+                    bkey[3],
+                    bkey[4],
+                    counts["total"],
+                    counts["approved"],
+                    counts["pending"],
+                    counts["healthy"],
+                ]
+                for bkey, counts in sorted_items
+            ]
+        elif key == "species_analysis":
+            headers = ["Species (Hindi/Hinglish)", "Scientific Name", "Total Trees", "Avg Height (m)", "Avg Girth (cm)"]
+            grouped = (
+                qs.values("species__hindi_name_hinglish", "species__scientific_name", "custom_species_name")
+                .annotate(total=Count("id"), avg_h=Avg("height_m"), avg_g=Avg("trunk_girth_cm"))
+                .order_by("-total")
+            )
+            rows = [
+                [
+                    g["species__hindi_name_hinglish"] or g["custom_species_name"] or "Unknown",
+                    g["species__scientific_name"] or "-",
+                    g["total"],
+                    round(float(g["avg_h"]), 2) if g["avg_h"] is not None else "-",
+                    round(float(g["avg_g"]), 2) if g["avg_g"] is not None else "-",
+                ]
+                for g in grouped
+            ]
+        elif key == "health_analysis":
+            headers = ["Health Status", "Total Trees", "Approved", "Pending Review", "Rejected"]
+            grouped = (
+                qs.values("health_status")
+                .annotate(
+                    total=Count("id"),
+                    approved=Count("id", filter=Q(approval_status=TreeObservation.ApprovalStatus.APPROVED)),
+                    pending=Count("id", filter=Q(approval_status=TreeObservation.ApprovalStatus.PENDING_REVIEW)),
+                    rejected=Count("id", filter=Q(approval_status=TreeObservation.ApprovalStatus.REJECTED)),
+                )
+                .order_by("-total")
+            )
+            rows = [[g["health_status"], g["total"], g["approved"], g["pending"], g["rejected"]] for g in grouped]
+        elif key == "surveyor_activity":
+            headers = ["Surveyor", "Email", "Total Trees", "Approved", "Pending Review", "Last Login"]
+            grouped = (
+                qs.values("surveyor__username", "surveyor__email", "surveyor__last_login")
+                .annotate(
+                    total=Count("id"),
+                    approved=Count("id", filter=Q(approval_status=TreeObservation.ApprovalStatus.APPROVED)),
+                    pending=Count("id", filter=Q(approval_status=TreeObservation.ApprovalStatus.PENDING_REVIEW)),
+                )
+                .order_by("-total")
+            )
+            rows = [
+                [
+                    g["surveyor__username"] or "-",
+                    g["surveyor__email"] or "-",
+                    g["total"],
+                    g["approved"],
+                    g["pending"],
+                    g["surveyor__last_login"].strftime("%Y-%m-%d %H:%M") if g["surveyor__last_login"] else "-",
+                ]
+                for g in grouped
+            ]
+        elif key == "gps_quality":
+            headers = [
+                "Tree Tag ID",
+                "Tree Number",
+                "Surveyor",
+                "Latitude",
+                "Longitude",
+                "Accuracy (m)",
+                "Satellites",
+                "Quality Status",
+                "Captured At",
+            ]
+            rows = [
+                [
+                    t.tree_tag_id,
+                    t.tree_number,
+                    t.surveyor.username if t.surveyor else "-",
+                    float(t.latitude),
+                    float(t.longitude),
+                    t.horizontal_accuracy_m if t.horizontal_accuracy_m is not None else "-",
+                    t.satellites_used if t.satellites_used is not None else "-",
+                    t.coordinate_quality_status,
+                    t.captured_at.strftime("%Y-%m-%d %H:%M:%S") if t.captured_at else "-",
+                ]
+                for t in qs.order_by("-captured_at")[:500]
+            ]
+        else:
+            raise ValidationError({"template": f"Unsupported report template '{template_key}'."})
+
+        return {"template": key, "headers": headers, "rows": rows, "total_rows": len(rows)}
+
+    @staticmethod
+    def build_csv_bytes(headers: list, rows: list) -> bytes:
+        import csv
+        import io
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(headers)
+        for r in rows:
+            writer.writerow(r)
+        return buf.getvalue().encode("utf-8-sig")
+
+    @staticmethod
+    def build_xlsx_bytes(sheet_title: str, headers: list, rows: list) -> bytes:
+        """Build a valid minimal .xlsx (OpenXML) file using stdlib zipfile."""
+        import io
+
+        def _col_letter(idx: int) -> str:
+            res = ""
+            n = idx + 1
+            while n > 0:
+                n, rem = divmod(n - 1, 26)
+                res = chr(65 + rem) + res
+            return res
+
+        all_rows = [headers] + list(rows)
+        sheet_rows_xml = []
+        for r_idx, row in enumerate(all_rows, start=1):
+            cells = []
+            for c_idx, val in enumerate(row):
+                ref = f"{_col_letter(c_idx)}{r_idx}"
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    cells.append(f'<c r="{ref}" t="n"><v>{val}</v></c>')
+                else:
+                    s_val = xml_escape("" if val is None else str(val))
+                    cells.append(f'<c r="{ref}" t="inlineStr"><is><t>{s_val}</t></is></c>')
+            sheet_rows_xml.append(f'<row r="{r_idx}">{"".join(cells)}</row>')
+
+        safe_title = xml_escape((sheet_title or "Report")[:31])
+        sheet_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            f'<sheetData>{"".join(sheet_rows_xml)}</sheetData>'
+            '</worksheet>'
+        )
+        content_types = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            '</Types>'
+        )
+        rels_root = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            '</Relationships>'
+        )
+        wb_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            f'<sheets><sheet name="{safe_title}" sheetId="1" r:id="rId1"/></sheets>'
+            '</workbook>'
+        )
+        wb_rels = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+            '</Relationships>'
+        )
+
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("[Content_Types].xml", content_types)
+            zf.writestr("_rels/.rels", rels_root)
+            zf.writestr("xl/workbook.xml", wb_xml)
+            zf.writestr("xl/_rels/workbook.xml.rels", wb_rels)
+            zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+        return out.getvalue()
 
     @staticmethod
     def build_mbtiles_bytes(package: OfflineMapPackage) -> bytes:

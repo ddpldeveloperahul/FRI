@@ -98,6 +98,9 @@
     } else if (params.get("logged_out") === "1") {
       showAlert(alertBox, "success", "You have been logged out.");
     }
+    if (typeof getBrowserTelemetry === "function") {
+      window.__cachedTelemetryPromise = getBrowserTelemetry(4000);
+    }
 
     const form = document.getElementById("loginForm");
     const submitBtn = document.getElementById("loginSubmitBtn");
@@ -118,10 +121,12 @@
       submitBtn.textContent = "Signing in...";
 
       try {
+        const telemetry = (window.__cachedTelemetryPromise ? await window.__cachedTelemetryPromise : null)
+          || (typeof getBrowserTelemetry === "function" ? await getBrowserTelemetry(3000) : {});
         const res = await fetch("/api/auth/login/", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify({ email, password, ...telemetry }),
         });
         const data = await res.json();
 

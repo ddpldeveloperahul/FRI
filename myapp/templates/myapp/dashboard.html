@@ -1237,9 +1237,10 @@
       const refresh = getRefreshToken();
       if (refresh) {
         try {
+          const telemetry = typeof getBrowserTelemetry === "function" ? await getBrowserTelemetry(1200) : {};
           await authFetch("/api/auth/logout/", {
             method: "POST",
-            body: JSON.stringify({ refresh }),
+            body: JSON.stringify({ refresh, ...telemetry }),
           });
         } catch (err) {
           // Proceed with local logout even if network call fails.

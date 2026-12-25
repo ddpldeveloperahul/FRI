@@ -578,6 +578,7 @@
                 <option value="ZONE" selected>Zone</option>
                 <option value="WARD">Ward</option>
                 <option value="BLOCK">Block / Taluka</option>
+                <option value="VILLAGE">Village / Gram</option>
               </select>
             </div>
             <div class="field">
@@ -782,20 +783,34 @@
     }
 
     function populateCascadeBlocks(districtId, selectBlockId = "") {
-      cascadeBlockSelect.innerHTML = '<option value="">-- Select Block / Zone --</option>';
+      cascadeBlockSelect.innerHTML = '<option value="">-- Select Block / Zone / Ward --</option>';
       if (!districtId) {
         cascadeBlockSelect.disabled = true;
         return;
       }
       const subAreas = getDescendants(districtId).filter((a) =>
-        ["BLOCK", "ZONE", "WARD"].includes(a.area_type)
+        ["BLOCK", "ZONE", "WARD", "VILLAGE"].includes(a.area_type)
       );
-      subAreas.forEach((b) => {
-        const opt = document.createElement("option");
-        opt.value = b.id;
-        opt.textContent = `${b.name} (${b.area_type} • ${b.code})`;
-        cascadeBlockSelect.appendChild(opt);
-      });
+      const blocks = subAreas.filter((a) => a.area_type === "BLOCK");
+      const zones = subAreas.filter((a) => a.area_type === "ZONE");
+      const wardsOrVillages = subAreas.filter((a) => a.area_type === "WARD" || a.area_type === "VILLAGE");
+
+      const appendGroup = (label, items) => {
+        if (!items.length) return;
+        const grp = document.createElement("optgroup");
+        grp.label = label;
+        items.forEach((b) => {
+          const opt = document.createElement("option");
+          opt.value = b.id;
+          opt.textContent = `${b.name} (${b.area_type} • ${b.code})`;
+          grp.appendChild(opt);
+        });
+        cascadeBlockSelect.appendChild(grp);
+      };
+
+      appendGroup("Rural / Forest Blocks", blocks);
+      appendGroup("Urban Zones", zones);
+      appendGroup("Wards / Villages", wardsOrVillages);
       cascadeBlockSelect.disabled = subAreas.length === 0;
       if (selectBlockId && areaById[selectBlockId]) {
         cascadeBlockSelect.value = selectBlockId;

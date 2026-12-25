@@ -96,6 +96,11 @@ class CustomUser(AbstractUser):
         related_name="team_surveyors",
         limit_choices_to={"role": Role.SUPERVISOR},
     )
+    last_logout = models.DateTimeField(null=True, blank=True)
+    login_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    login_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    logout_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    logout_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
 
     objects = CustomUserManager()
 
@@ -228,6 +233,7 @@ class AdministrativeArea(models.Model):
         BLOCK = "BLOCK", "Block / Taluka"
         ZONE = "ZONE", "Zone"
         WARD = "WARD", "Ward"
+        VILLAGE = "VILLAGE", "Village / Gram"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=150)
@@ -338,6 +344,13 @@ class SurveyAssignment(models.Model):
         blank=True,
         related_name="created_assignments",
     )
+    previous_assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="previous_survey_assignments",
+    )
     status = models.CharField(
         max_length=20, choices=Status.choices, default=Status.ACTIVE
     )
@@ -385,6 +398,11 @@ class SurveySession(models.Model):
     offline_area_name = models.CharField(
         max_length=255, blank=True, default=""
     )
+    district_name = models.CharField(max_length=150, blank=True, default="", db_index=True)
+    block_name = models.CharField(max_length=150, blank=True, default="", db_index=True)
+    zone_name = models.CharField(max_length=150, blank=True, default="", db_index=True)
+    ward_name = models.CharField(max_length=150, blank=True, default="", db_index=True)
+    village_name = models.CharField(max_length=150, blank=True, default="", db_index=True)
     form_schema_version = models.CharField(max_length=40, default="tree-form-1.0")
     status = models.CharField(
         max_length=20, choices=Status.choices, default=Status.SUBMITTED
@@ -517,6 +535,11 @@ class TreeObservation(models.Model):
     offline_area_name = models.CharField(
         max_length=255, blank=True, default=""
     )
+    district_name = models.CharField(max_length=150, blank=True, default="", db_index=True)
+    block_name = models.CharField(max_length=150, blank=True, default="", db_index=True)
+    zone_name = models.CharField(max_length=150, blank=True, default="", db_index=True)
+    ward_name = models.CharField(max_length=150, blank=True, default="", db_index=True)
+    village_name = models.CharField(max_length=150, blank=True, default="", db_index=True)
 
     remarks = models.TextField(blank=True, default="")
     is_physically_marked = models.BooleanField(default=False)
@@ -789,6 +812,11 @@ class UploadedRasterTile(models.Model):
         null=True,
         blank=True,
         related_name="uploaded_rasters",
+    )
+    shared_with_supervisors = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name="shared_rasters",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 

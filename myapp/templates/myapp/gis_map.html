@@ -561,11 +561,19 @@
       updateFs(native);
     });
 
+    function safeMediaUrl(url) {
+      if (!url) return url;
+      if (window.location.protocol === "https:" && url.startsWith("http://")) {
+        return "https://" + url.slice(7);
+      }
+      return url;
+    }
+
     function addGisRasterLayer(r) {
       if (!rasterOverlayGroup || !r || !r.preview_url || !r.bbox || r.bbox.length !== 4) return null;
       const [minLon, minLat, maxLon, maxLat] = r.bbox;
       const bounds = [[minLat, minLon], [maxLat, maxLon]];
-      const layer = L.imageOverlay(r.preview_url, bounds, { opacity: 0.85 }).addTo(rasterOverlayGroup);
+      L.imageOverlay(safeMediaUrl(r.preview_url), bounds, { opacity: 0.92 }).addTo(rasterOverlayGroup);
       return bounds;
     }
 
@@ -587,9 +595,9 @@
         }
         const r = rasterById[rasterId];
         if (!r || !r.preview_url || !r.bbox || r.bbox.length !== 4) return;
-        const [minLon, minLat, maxLon, maxLat] = r.bbox;
-        const bounds = [[minLat, minLon], [maxLat, maxLon]];
-        map.fitBounds(bounds, { padding: [24, 24], maxZoom: 16, animate: true });
+        rasterOverlayGroup.clearLayers();
+        const bounds = addGisRasterLayer(r);
+        if (bounds) map.fitBounds(bounds, { padding: [24, 24], maxZoom: 16, animate: true });
       }
 
       async function loadGisRasters(autoSelectId = "") {

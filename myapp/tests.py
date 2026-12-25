@@ -1441,3 +1441,367 @@ class TreeCensusV1APITests(APITestCase):
         self.assertContains(prof_ui, "profileViewCard")
         self.assertContains(prof_ui, "openEditProfileBtn")
         self.assertContains(prof_ui, "openChangePwBtn")
+
+    def test_parallel_district_block_zone_ward_spatial_autotag_and_reporting(self):
+        import json
+        from myapp.services import ReportingService
+
+        admin = User.objects.create_superuser(
+            email="geo_admin@example.com",
+            username="geo_admin",
+            mobile_number="9888888899",
+            password="StrongPassword!123",
+        )
+        self._auth_as(admin)
+
+        # Create State -> District -> parallel Rural Block and Urban Zone -> Ward
+        state = AdministrativeArea.objects.create(
+            name="Delhi NCT",
+            code="DL-TEST-STATE",
+            area_type=AdministrativeArea.AreaType.STATE,
+        )
+        district = AdministrativeArea.objects.create(
+            name="Central Delhi",
+            code="DL-TEST-DIST",
+            area_type=AdministrativeArea.AreaType.DISTRICT,
+            parent=state,
+            boundary_geojson={
+                "type": "Polygon",
+                "coordinates": [[[77.15, 28.60], [77.28, 28.60], [77.28, 28.70], [77.15, 28.70], [77.15, 28.60]]],
+            },
+        )
+        block = AdministrativeArea.objects.create(
+            name="Civil Lines Block",
+            code="DL-TEST-BLK",
+            area_type=AdministrativeArea.AreaType.BLOCK,
+            parent=district,
+            boundary_geojson={
+                "type": "Polygon",
+                "coordinates": [[[77.20, 28.66], [77.25, 28.66], [77.25, 28.69], [77.20, 28.69], [77.20, 28.66]]],
+            },
+        )
+        village = AdministrativeArea.objects.create(
+            name="Rampur Village",
+            code="DL-TEST-VIL",
+            area_type=AdministrativeArea.AreaType.VILLAGE,
+            parent=block,
+            boundary_geojson={
+                "type": "Polygon",
+                "coordinates": [[[77.21, 28.67], [77.24, 28.67], [77.24, 28.685], [77.21, 28.685], [77.21, 28.67]]],
+            },
+        )
+        zone = AdministrativeArea.objects.create(
+            name="Karol Bagh Zone",
+            code="DL-TEST-ZONE",
+            area_type=AdministrativeArea.AreaType.ZONE,
+            parent=district,
+            boundary_geojson={
+                "type": "Polygon",
+                "coordinates": [[[77.16, 28.61], [77.21, 28.61], [77.21, 28.65], [77.16, 28.65], [77.16, 28.61]]],
+            },
+        )
+        ward = AdministrativeArea.objects.create(
+            name="Ward 88 Dev Nagar",
+            code="DL-TEST-WARD",
+            area_type=AdministrativeArea.AreaType.WARD,
+            parent=zone,
+            boundary_geojson={
+                "type": "Polygon",
+                "coordinates": [[[77.17, 28.62], [77.20, 28.62], [77.20, 28.64], [77.17, 28.64], [77.17, 28.62]]],
+            },
+        )
+
+        # 1. Parallel District lookup returns blocks, zones, and wards together
+        hier_res = self.client.get(reverse("v1-geography-hierarchy") + f"?district_id={district.id}")
+        self.assertEqual(hier_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(hier_res.data["data"]["blocks"]), 1)
+        self.assertEqual(len(hier_res.data["data"]["zones"]), 1)
+        self.assertEqual(len(hier_res.data["data"]["wards"]), 1)
+        self.assertEqual(len(hier_res.data["data"]["villages"]), 1)
+        self.assertEqual(hier_res.data["data"]["wards"][0]["code"], "DL-TEST-WARD")
+
+        blk_res = self.client.get(reverse("v1-geography-hierarchy") + f"?block_id={block.id}")
+        self.assertEqual(blk_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(blk_res.data["data"]["villages"]), 1)
+        self.assertEqual(blk_res.data["data"]["villages"][0]["code"], "DL-TEST-VIL")
+
+        # 2. Spatial auto-tagging for a tree inside Urban Ward (without passing administrative_area_id)
+        neem = TreeSpecies.objects.get(hindi_name_hinglish="Neem")
+        urban_tree = self.client.post(
+            reverse("v1-trees"),
+            {
+                "tree_tag_id": "TREE-URB-1",
+                "tree_number": "901",
+                "species_id": neem.id,
+                "latitude": "28.630000",
+                "longitude": "77.185000",
+            },
+            format="json",
+        )
+        self.assertEqual(urban_tree.status_code, status.HTTP_201_CREATED)
+        udata = urban_tree.data["data"]
+        self.assertEqual(udata["district_name"], "Central Delhi")
+        self.assertEqual(udata["zone_name"], "Karol Bagh Zone")
+        self.assertEqual(udata["ward_name"], "Ward 88 Dev Nagar")
+        self.assertEqual(udata["block_name"], "")
+        self.assertEqual(str(udata["administrative_area"]), str(ward.id))
+
+        # 3. Spatial auto-tagging for a tree inside Rural Block
+        rural_tree = self.client.post(
+            reverse("v1-trees"),
+            {
+                "tree_tag_id": "TREE-RUR-1",
+                "tree_number": "902",
+                "species_id": neem.id,
+                "latitude": "28.675000",
+                "longitude": "77.225000",
+            },
+            format="json",
+        )
+        self.assertEqual(rural_tree.status_code, status.HTTP_201_CREATED)
+        rdata = rural_tree.data["data"]
+        self.assertEqual(rdata["district_name"], "Central Delhi")
+        self.assertEqual(rdata["block_name"], "Civil Lines Block")
+        self.assertEqual(rdata["village_name"], "Rampur Village")
+        self.assertEqual(rdata["ward_name"], "")
+        self.assertEqual(str(rdata["administrative_area"]), str(village.id))
+
+        # 4. District / Ward / Zone Summary Report includes State, District, Block, Ward / Village, Zone columns
+        report = ReportingService.generate_report(admin, "area_summary")
+        self.assertEqual(report["headers"][:5], ["State", "District", "Block", "Ward / Village", "Zone"])
+        self.assertTrue(
+            any(
+                row[0] == "Delhi NCT" and row[1] == "Central Delhi" and row[3] == "Ward 88 Dev Nagar" and row[4] == "Karol Bagh Zone"
+                for row in report["rows"]
+            )
+        )
+        self.assertTrue(
+            any(
+                row[0] == "Delhi NCT" and row[1] == "Central Delhi" and row[2] == "Civil Lines Block" and row[3] == "Rampur Village"
+                for row in report["rows"]
+            )
+        )
+
+        # 5. Offline tile package JSON manifest includes admin_boundaries GeoJSON
+        cut_res = self.client.post(
+            reverse("v1-tile-packages"),
+            {"area_id": str(ward.id), "min_zoom": 12, "max_zoom": 14},
+            format="json",
+        )
+        self.assertEqual(cut_res.status_code, status.HTTP_201_CREATED)
+        pkg_id = cut_res.data["data"]["id"]
+        dl_res = self.client.get(reverse("v1-tile-package-download", kwargs={"id": pkg_id}) + "?type=json")
+        self.assertEqual(dl_res.status_code, status.HTTP_200_OK)
+        manifest_json = json.loads(dl_res.content.decode("utf-8"))
+        self.assertIn("admin_boundaries", manifest_json)
+        self.assertEqual(manifest_json["admin_boundaries"]["type"], "FeatureCollection")
+        feature_codes = {f["properties"]["code"] for f in manifest_json["admin_boundaries"]["features"]}
+        self.assertIn("DL-TEST-WARD", feature_codes)
+
+    def test_geotiff_supervisor_allocation_and_visibility(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from unittest.mock import patch
+
+        admin = User.objects.create_superuser(
+            email="tiff_admin@example.com",
+            username="tiff_admin",
+            mobile_number="9888888700",
+            password="StrongPassword!123",
+        )
+        sup1 = User.objects.create_user(
+            email="tiff_sup1@example.com",
+            username="tiff_sup1",
+            mobile_number="9888888701",
+            password="StrongPassword!123",
+            role="supervisor",
+        )
+        sup2 = User.objects.create_user(
+            email="tiff_sup2@example.com",
+            username="tiff_sup2",
+            mobile_number="9888888702",
+            password="StrongPassword!123",
+            role="supervisor",
+        )
+
+        def _fake_process(raster_obj, fallback_area_id=None):
+            raster_obj.width = 100
+            raster_obj.height = 100
+            raster_obj.bbox = [77.15, 28.60, 77.25, 28.70]
+            raster_obj.save()
+            return raster_obj
+
+        with patch("myapp.services.RasterTileService.process_uploaded_tiff", side_effect=_fake_process):
+            # 1. Admin uploads TIFF allocated to sup1 only
+            self._auth_as(admin)
+            admin_up = self.client.post(
+                reverse("v1-gis-rasters"),
+                {
+                    "title": "Admin Delhi TIFF",
+                    "file": SimpleUploadedFile("admin.tif", b"II*\x00", content_type="image/tiff"),
+                    "supervisor_ids": str(sup1.id),
+                },
+                format="multipart",
+            )
+            self.assertEqual(admin_up.status_code, status.HTTP_201_CREATED)
+            admin_tiff_id = admin_up.data["data"]["id"]
+            self.assertEqual(admin_up.data["data"]["shared_supervisor_ids"], [sup1.id])
+
+            # 2. sup1 sees Admin TIFF & shared_with_supervisors
+            self._auth_as(sup1)
+            s1_list = self.client.get(reverse("v1-gis-rasters"))
+            self.assertEqual(s1_list.status_code, status.HTTP_200_OK)
+            self.assertEqual([r["id"] for r in s1_list.data["data"]["results"]], [admin_tiff_id])
+            self.assertEqual(s1_list.data["data"]["results"][0]["shared_with_supervisors"][0]["username"], "tiff_sup1")
+
+            # sup1 cannot delete or re-allocate Admin TIFF
+            self.assertEqual(
+                self.client.delete(reverse("v1-gis-raster-detail", kwargs={"id": admin_tiff_id})).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+            self.assertEqual(
+                self.client.patch(
+                    reverse("v1-gis-raster-detail", kwargs={"id": admin_tiff_id}),
+                    {"supervisor_ids": [sup2.id]},
+                    format="json",
+                ).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+
+            # 3. sup2 does NOT see Admin TIFF, but uploads own TIFF
+            self._auth_as(sup2)
+            s2_list = self.client.get(reverse("v1-gis-rasters"))
+            self.assertEqual(s2_list.data["data"]["results"], [])
+
+            s2_up = self.client.post(
+                reverse("v1-gis-rasters"),
+                {
+                    "title": "Sup2 Own TIFF",
+                    "file": SimpleUploadedFile("sup2.tif", b"II*\x00", content_type="image/tiff"),
+                },
+                format="multipart",
+            )
+            self.assertEqual(s2_up.status_code, status.HTTP_201_CREATED)
+            sup2_tiff_id = s2_up.data["data"]["id"]
+
+            # 4. Admin sees BOTH TIFFs and allocates Admin TIFF to sup1 & sup2
+            self._auth_as(admin)
+            admin_list = self.client.get(reverse("v1-gis-rasters"))
+            self.assertEqual({r["id"] for r in admin_list.data["data"]["results"]}, {admin_tiff_id, sup2_tiff_id})
+
+            patch_res = self.client.patch(
+                reverse("v1-gis-raster-detail", kwargs={"id": admin_tiff_id}),
+                {"supervisor_ids": [sup1.id, sup2.id]},
+                format="json",
+            )
+            self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+            self.assertEqual(set(patch_res.data["data"]["shared_supervisor_ids"]), {sup1.id, sup2.id})
+
+            # 5. Now sup2 sees both Admin TIFF (shared) and their own TIFF
+            self._auth_as(sup2)
+            s2_after = self.client.get(reverse("v1-gis-rasters"))
+            self.assertEqual({r["id"] for r in s2_after.data["data"]["results"]}, {admin_tiff_id, sup2_tiff_id})
+
+    def test_supervisor_and_surveyor_handover_preserves_old_candidate_name_and_data(self):
+        admin = User.objects.create_superuser(
+            email="ho_admin@example.com",
+            username="ho_admin",
+            mobile_number="9888888600",
+            password="StrongPassword!123",
+        )
+        sup = User.objects.create_user(
+            email="ho_sup@example.com",
+            username="ho_sup",
+            mobile_number="9888888601",
+            password="StrongPassword!123",
+            role="supervisor",
+        )
+        srv_old = User.objects.create_user(
+            email="ho_srv_old@example.com",
+            username="ho_srv_old",
+            mobile_number="9888888602",
+            password="StrongPassword!123",
+            role="surveyor",
+            supervisor=sup,
+        )
+        srv_new = User.objects.create_user(
+            email="ho_srv_new@example.com",
+            username="ho_srv_new",
+            mobile_number="9888888603",
+            password="StrongPassword!123",
+            role="surveyor",
+            supervisor=sup,
+        )
+
+        self._auth_as(sup)
+        cut_res = self.client.post(
+            reverse("v1-tile-packages"),
+            {
+                "package_name": "Handover Tile 1",
+                "min_zoom": 12,
+                "max_zoom": 14,
+                "bbox": [77.15, 28.60, 77.25, 28.70],
+            },
+            format="json",
+        )
+        self.assertEqual(cut_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(cut_res.data["data"]["created_by_username"], "ho_sup")
+        pkg_id = cut_res.data["data"]["id"]
+
+        # Assign tile to old surveyor
+        assign_res = self.client.post(
+            reverse("v1-assignments"),
+            {
+                "title": "Sector A Assignment",
+                "assigned_to_id": srv_old.id,
+                "tile_package_id": pkg_id,
+            },
+            format="json",
+        )
+        self.assertEqual(assign_res.status_code, status.HTTP_201_CREATED)
+        assign_id = assign_res.data["data"]["id"]
+
+        # Old surveyor surveys a tree
+        neem = TreeSpecies.objects.get(hindi_name_hinglish="Neem")
+        self._auth_as(srv_old)
+        tree_res = self.client.post(
+            reverse("v1-trees"),
+            {
+                "tree_tag_id": "TREE-HO-1",
+                "tree_number": "8801",
+                "species_id": neem.id,
+                "assignment_id": assign_id,
+                "latitude": "28.650000",
+                "longitude": "77.200000",
+            },
+            format="json",
+        )
+        self.assertEqual(tree_res.status_code, status.HTTP_201_CREATED)
+
+        # Old surveyor leaves -> Supervisor reassigns assignment to new surveyor
+        self._auth_as(sup)
+        reassign_res = self.client.patch(
+            reverse("v1-assignment-detail", kwargs={"id": assign_id}),
+            {"assigned_to_id": srv_new.id},
+            format="json",
+        )
+        self.assertEqual(reassign_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(reassign_res.data["data"]["previous_assigned_to_username"], "ho_srv_old")
+        self.assertEqual(reassign_res.data["data"]["previous_surveyors_data"][0]["surveyor_username"], "ho_srv_old")
+        self.assertEqual(reassign_res.data["data"]["previous_surveyors_data"][0]["tree_count"], 1)
+
+        # New surveyor logs in -> sees assignment handover info + old surveyor's tree data & name
+        self._auth_as(srv_new)
+        new_assign_list = self.client.get(reverse("v1-assignments"))
+        self.assertEqual(new_assign_list.status_code, status.HTTP_200_OK)
+        a0 = new_assign_list.data["data"]["results"][0]
+        self.assertEqual(a0["previous_assigned_to_username"], "ho_srv_old")
+        self.assertEqual(a0["previous_surveyors_data"][0]["surveyor_username"], "ho_srv_old")
+        self.assertEqual(a0["existing_trees_count"], 1)
+        self.assertEqual(a0["existing_trees"][0]["tree_tag_id"], "TREE-HO-1")
+        self.assertEqual(a0["existing_trees"][0]["surveyor_username"], "ho_srv_old")
+
+        new_trees = self.client.get(reverse("v1-trees"))
+        self.assertEqual(new_trees.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(new_trees.data["data"]["results"]), 1)
+        self.assertEqual(new_trees.data["data"]["results"][0]["tree_tag_id"], "TREE-HO-1")
+        self.assertEqual(new_trees.data["data"]["results"][0]["surveyor_username"], "ho_srv_old")

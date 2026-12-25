@@ -307,10 +307,11 @@
           const refresh = typeof getRefreshToken === "function" ? getRefreshToken() : localStorage.getItem("fri_refresh_token");
           const access = typeof getAccessToken === "function" ? getAccessToken() : localStorage.getItem("fri_access_token");
           if (refresh && access) {
+            const telemetry = typeof getBrowserTelemetry === "function" ? await getBrowserTelemetry(1200) : {};
             await fetch("/api/auth/logout/", {
               method: "POST",
               headers: { "Content-Type": "application/json", Authorization: `Bearer ${access}` },
-              body: JSON.stringify({ refresh }),
+              body: JSON.stringify({ refresh, ...telemetry }),
             });
           }
         } catch (e) {}

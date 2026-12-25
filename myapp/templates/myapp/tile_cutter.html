@@ -247,6 +247,10 @@
       <button type="submit" id="uploadTiffBtn" class="btn-primary" style="width:auto;margin:0;padding:10px 18px;">
         Upload &amp; Show on Map
       </button>
+      <div id="uploadSupervisorAllocWrap" class="field" style="display:none;grid-column:1 / -1;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px 12px;">
+        <label style="margin:0 0 6px;color:#14532d;font-weight:700;font-size:12.5px;">Allocate to Supervisors (Optional — selected supervisors ko hi ye TIFF dikhegi)</label>
+        <div id="uploadSupervisorChecks" style="display:flex;flex-wrap:wrap;gap:10px;"></div>
+      </div>
     </form>
 
     <div id="uploadedRastersList" style="display:grid;gap:8px;"></div>
@@ -314,6 +318,35 @@
         </div>
       </div>
 
+      <div class="field" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px 14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <label style="margin:0;color:#14532d;font-weight:700;">Detected Area Hierarchy (Auto-Filled &amp; Included in Offline Tile)</label>
+          <span id="cutAreaStatusBadge" style="font-size:11.5px;color:#15803d;font-weight:600;">Upload TIFF or Draw Polygon</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+          <div class="field" style="margin:0;">
+            <label for="cutStateInput" style="font-size:11.5px;">State</label>
+            <input id="cutStateInput" type="text" placeholder="Auto-detected State" />
+          </div>
+          <div class="field" style="margin:0;">
+            <label for="cutDistrictInput" style="font-size:11.5px;">District</label>
+            <input id="cutDistrictInput" type="text" placeholder="Auto-detected District" />
+          </div>
+          <div class="field" style="margin:0;">
+            <label for="cutBlockInput" style="font-size:11.5px;">Block</label>
+            <input id="cutBlockInput" type="text" placeholder="Auto-detected Block" />
+          </div>
+          <div class="field" style="margin:0;">
+            <label for="cutZoneInput" style="font-size:11.5px;">Zone</label>
+            <input id="cutZoneInput" type="text" placeholder="Auto-detected Zone" />
+          </div>
+          <div class="field" style="margin:0;">
+            <label for="cutWardVillageInput" style="font-size:11.5px;">Ward / Village</label>
+            <input id="cutWardVillageInput" type="text" placeholder="Auto-detected Ward / Village" />
+          </div>
+        </div>
+      </div>
+
       <div class="field">
         <label>Layers to Include</label>
         <div class="layer-checks" id="layerChecks">
@@ -337,6 +370,42 @@
     <div id="packagesList" class="pkg-list"></div>
   </section>
 </div>
+
+<!-- GeoTIFF Area Details Modal -->
+<div id="rasterDetailsModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:2000;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#ffffff;border-radius:16px;max-width:560px;width:100%;padding:20px 22px;box-shadow:0 20px 50px rgba(15,23,42,0.28);display:grid;gap:14px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+      <div>
+        <h3 id="rdModalTitle" style="margin:0;font-size:17px;color:#0f172a;">GeoTIFF Area Details</h3>
+        <div id="rdModalSub" style="font-size:12.5px;color:#64748b;margin-top:2px;">PostGIS Spatial Detection</div>
+      </div>
+      <button type="button" id="rdModalCloseBtn" class="back-btn" style="padding:5px 10px;">&#10005;</button>
+    </div>
+    <div id="rdModalBody" style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button type="button" id="rdUseForCutBtn" class="btn-primary" style="padding:8px 14px;font-size:13px;">Use in Cut Offline Tiles</button>
+      <button type="button" id="rdModalDoneBtn" class="back-btn" style="padding:8px 14px;font-size:13px;">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Allocate Supervisors Modal (Admin Only) -->
+<div id="allocateSupModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:2000;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#ffffff;border-radius:16px;max-width:480px;width:100%;padding:20px 22px;box-shadow:0 20px 50px rgba(15,23,42,0.28);display:grid;gap:14px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+      <div>
+        <h3 id="allocModalTitle" style="margin:0;font-size:17px;color:#0f172a;">Allocate TIFF to Supervisors</h3>
+        <div style="font-size:12.5px;color:#64748b;margin-top:2px;">Select supervisors who can view &amp; cut tiles from this GeoTIFF</div>
+      </div>
+      <button type="button" id="allocModalCloseBtn" class="back-btn" style="padding:5px 10px;">&#10005;</button>
+    </div>
+    <div id="allocSupChecks" style="display:grid;gap:8px;max-height:260px;overflow:auto;"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button type="button" id="allocModalCancelBtn" class="back-btn" style="padding:8px 14px;font-size:13px;">Cancel</button>
+      <button type="button" id="allocModalSaveBtn" class="btn-primary" style="padding:8px 16px;font-size:13px;">Save Allocation</button>
+    </div>
+  </div>
+</div>
 {% include "myapp/_workspace_end.html" %}
 {% endblock %}
 
@@ -352,6 +421,10 @@
     }
 
     const alertBox = document.getElementById("tileAlert");
+    let currentUserInfo = null;
+    let isAdminUser = false;
+    let supervisorsList = [];
+    let activeAllocRasterId = null;
     let lastRasterBbox = null;
     let rasterOverlayGroup = null;
     let savedCutLayerGroup = null;
@@ -493,6 +566,9 @@
       customPolyLayers.push(polyLayer);
       recomputeCustomBbox();
       updateBboxDisplay();
+      if (customBbox && customBbox.length === 4) {
+        autoDetectHierarchyForBbox(customBbox);
+      }
     }
 
     function setDrawMode(mode) {
@@ -627,6 +703,9 @@
       if (lastLayer && tileMap) tileMap.removeLayer(lastLayer);
       recomputeCustomBbox();
       updateBboxDisplay();
+      if (customBbox && customBbox.length === 4) {
+        autoDetectHierarchyForBbox(customBbox);
+      }
     });
 
     document.getElementById("clearCustomBoxBtn").addEventListener("click", clearAllCustomPolygons);
@@ -752,30 +831,46 @@
         row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;";
         const areaInfo = r.detected_area_full_path ? `Detected Area: <strong>${r.detected_area_full_path}</strong>` : "Custom Location (Ready to Cut)";
         const bboxText = r.bbox && r.bbox.length === 4 ? r.bbox.map((v) => Number(v).toFixed(4)).join(", ") : "No Geo-bounds";
+        const sharedList = Array.isArray(r.shared_with_supervisors) ? r.shared_with_supervisors : [];
+        const sharedLabel = sharedList.length
+          ? sharedList.map((u) => u.username).join(", ")
+          : "Not shared";
+        const canDelete = isAdminUser || (currentUserInfo && r.uploaded_by === currentUserInfo.id);
         row.innerHTML = `
           <div>
             <strong style="font-size:13.5px;">${r.title}</strong>${cutBadge}
             <div style="font-size:12px;color:#475569;">${r.width}x${r.height}px (${r.band_count} bands) • ${areaInfo} • BBox: ${bboxText}</div>
+            <div style="font-size:11.5px;color:#0f766e;margin-top:2px;">Uploaded by: <strong>${r.uploaded_by_username || "-"}</strong> • Shared with: <strong>${sharedLabel}</strong></div>
           </div>
-          <div style="display:flex;gap:8px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${isAdminUser ? `<button type="button" class="back-btn alloc-sup-btn" style="padding:6px 12px;font-size:12px;border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;">Allocate Supervisors</button>` : ""}
+            <button type="button" class="back-btn area-details-btn" style="padding:6px 12px;font-size:12px;border-color:#0284c7;color:#0369a1;background:#f0f9ff;">Area Details</button>
             <button type="button" class="back-btn show-tiff-btn" style="padding:6px 12px;font-size:12px;border-color:#15803d;color:#14532d;">Zoom to TIFF</button>
-            <button type="button" class="back-btn del-tiff-btn" style="padding:6px 10px;font-size:12px;border-color:#fecaca;color:#b91c1c;">Delete</button>
+            ${canDelete ? `<button type="button" class="back-btn del-tiff-btn" style="padding:6px 10px;font-size:12px;border-color:#fecaca;color:#b91c1c;">Delete</button>` : ""}
           </div>
         `;
+        if (isAdminUser) {
+          row.querySelector(".alloc-sup-btn").addEventListener("click", () => openAllocateModal(r));
+        }
+        row.querySelector(".area-details-btn").addEventListener("click", () => {
+          openRasterDetailsModal(r);
+        });
         row.querySelector(".show-tiff-btn").addEventListener("click", () => {
           allRastersVisible = true;
           showRasterOnMap(r, true);
         });
-        row.querySelector(".del-tiff-btn").addEventListener("click", async () => {
-          const delRes = await authFetch(`/api/v1/gis/rasters/${r.id}/`, { method: "DELETE" });
-          if (delRes && delRes.ok) {
-            if (rasterLayersById[r.id] && rasterOverlayGroup) {
-              rasterOverlayGroup.removeLayer(rasterLayersById[r.id]);
-              delete rasterLayersById[r.id];
+        if (canDelete) {
+          row.querySelector(".del-tiff-btn").addEventListener("click", async () => {
+            const delRes = await authFetch(`/api/v1/gis/rasters/${r.id}/`, { method: "DELETE" });
+            if (delRes && delRes.ok) {
+              if (rasterLayersById[r.id] && rasterOverlayGroup) {
+                rasterOverlayGroup.removeLayer(rasterLayersById[r.id]);
+                delete rasterLayersById[r.id];
+              }
+              loadUploadedRasters();
             }
-            loadUploadedRasters();
-          }
-        });
+          });
+        }
         box.appendChild(row);
       });
     }
@@ -891,6 +986,13 @@
             coordinates: customPolygons.map((ring) => [ring]),
           };
         }
+        payload.area_hierarchy = {
+          state_name: (document.getElementById("cutStateInput").value || "").trim(),
+          district_name: (document.getElementById("cutDistrictInput").value || "").trim(),
+          block_name: (document.getElementById("cutBlockInput").value || "").trim(),
+          zone_name: (document.getElementById("cutZoneInput").value || "").trim(),
+          ward_or_village: (document.getElementById("cutWardVillageInput").value || "").trim(),
+        };
         const res = await authFetch("/api/v1/gis/tile-packages/", {
           method: "POST",
           body: JSON.stringify(payload),
@@ -953,6 +1055,87 @@
       updateTileFs(native);
     });
 
+    let activeModalRaster = null;
+
+    function fillCutAreaHierarchy(h, sourceLabel = "") {
+      const data = h || {};
+      document.getElementById("cutStateInput").value = data.state_name || "";
+      document.getElementById("cutDistrictInput").value = data.district_name || "";
+      document.getElementById("cutBlockInput").value = data.block_name || "";
+      document.getElementById("cutZoneInput").value = data.zone_name || "";
+      const wv = data.ward_or_village || data.ward_name || data.village_name || "";
+      document.getElementById("cutWardVillageInput").value = wv;
+      const badge = document.getElementById("cutAreaStatusBadge");
+      if (badge) {
+        const parts = [data.state_name, data.district_name, data.block_name, data.zone_name, wv].filter(Boolean);
+        badge.textContent = parts.length
+          ? `${sourceLabel ? sourceLabel + ": " : ""}${parts.join(" > ")}`
+          : "No PostGIS polygon matched (enter manually if needed)";
+      }
+    }
+
+    async function autoDetectHierarchyForBbox(bbox) {
+      if (!bbox || bbox.length !== 4) return;
+      const clon = (Number(bbox[0]) + Number(bbox[2])) / 2.0;
+      const clat = (Number(bbox[1]) + Number(bbox[3])) / 2.0;
+      const res = await authFetch(`/api/v1/geography/hierarchy/?lat=${clat.toFixed(6)}&lon=${clon.toFixed(6)}`);
+      if (!res || !res.ok) return;
+      const json = await res.json();
+      if (json && json.data) {
+        fillCutAreaHierarchy(json.data, "Polygon Auto-Detected");
+      }
+    }
+
+    function openRasterDetailsModal(raster) {
+      activeModalRaster = raster;
+      const modal = document.getElementById("rasterDetailsModal");
+      const h = raster.detected_hierarchy || {};
+      const wv = h.ward_or_village || h.ward_name || h.village_name || "-";
+      const bboxText = raster.bbox && raster.bbox.length === 4 ? raster.bbox.map((v) => Number(v).toFixed(5)).join(", ") : "-";
+      document.getElementById("rdModalTitle").textContent = `Area Details — ${raster.title || "GeoTIFF"}`;
+      document.getElementById("rdModalSub").textContent = `${raster.width}x${raster.height}px (${raster.band_count} bands) • SRID: ${raster.srid || "Unknown"}`;
+      const items = [
+        ["State", h.state_name || "-"],
+        ["District", h.district_name || "-"],
+        ["Block", h.block_name || "-"],
+        ["Zone", h.zone_name || "-"],
+        ["Ward / Village", wv],
+        ["Full Path", raster.detected_area_full_path || "Custom Location"],
+      ];
+      document.getElementById("rdModalBody").innerHTML = items
+        .map(
+          ([k, v]) => `
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:9px 11px;">
+              <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">${k}</div>
+              <div style="font-size:13.5px;font-weight:700;color:#0f172a;margin-top:2px;">${v}</div>
+            </div>
+          `
+        )
+        .join("") + `
+          <div style="grid-column:1 / -1;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:9px 11px;">
+            <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Bounding Box (MinLon, MinLat, MaxLon, MaxLat)</div>
+            <div style="font-size:12.5px;font-family:monospace;color:#334155;margin-top:2px;">${bboxText}</div>
+          </div>
+        `;
+      modal.style.display = "flex";
+    }
+
+    function closeRasterDetailsModal() {
+      document.getElementById("rasterDetailsModal").style.display = "none";
+    }
+
+    document.getElementById("rdModalCloseBtn").addEventListener("click", closeRasterDetailsModal);
+    document.getElementById("rdModalDoneBtn").addEventListener("click", closeRasterDetailsModal);
+    document.getElementById("rdUseForCutBtn").addEventListener("click", () => {
+      if (activeModalRaster) {
+        fillCutAreaHierarchy(activeModalRaster.detected_hierarchy, "From GeoTIFF");
+        allRastersVisible = true;
+        showRasterOnMap(activeModalRaster, true);
+      }
+      closeRasterDetailsModal();
+      document.getElementById("tileCutForm").scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+
     async function showRasterOnMap(raster, zoomToIt = true) {
       if (!tileMap || !rasterOverlayGroup || typeof L === "undefined") return;
       if (!raster.preview_url || !raster.bbox || raster.bbox.length !== 4) {
@@ -964,6 +1147,9 @@
       const [minLon, minLat, maxLon, maxLat] = raster.bbox;
       const bounds = [[minLat, minLon], [maxLat, maxLon]];
       lastRasterBbox = raster.bbox;
+      if (zoomToIt && raster.detected_hierarchy) {
+        fillCutAreaHierarchy(raster.detected_hierarchy, "From GeoTIFF");
+      }
 
       if (rasterLayersById[raster.id]) {
         rasterOverlayGroup.removeLayer(rasterLayersById[raster.id]);
@@ -1020,6 +1206,12 @@
       fd.append("file", file);
       const titleVal = document.getElementById("tiffTitleInput").value.trim();
       if (titleVal) fd.append("title", titleVal);
+      if (isAdminUser) {
+        const checkedIds = Array.from(document.querySelectorAll("#uploadSupervisorChecks input:checked")).map((cb) => cb.value);
+        if (checkedIds.length) {
+          fd.append("supervisor_ids", checkedIds.join(","));
+        }
+      }
 
       const btn = document.getElementById("uploadTiffBtn");
       btn.disabled = true;
@@ -1107,8 +1299,84 @@
       renderSurveyedTrees(loadedTreesCache);
     });
 
+    async function initUserAndSupervisors() {
+      const meRes = await authFetch("/api/auth/profile/");
+      if (meRes && meRes.ok) {
+        const meJson = await meRes.json();
+        currentUserInfo = (meJson && meJson.data) ? meJson.data : meJson;
+        isAdminUser = Boolean(
+          currentUserInfo && (currentUserInfo.is_superuser || ["admin", "superadmin"].includes(currentUserInfo.role))
+        );
+      }
+      if (isAdminUser) {
+        const supRes = await authFetch("/api/v1/hierarchy/supervisors/");
+        if (supRes && supRes.ok) {
+          const supJson = await supRes.json();
+          supervisorsList = (supJson.data && supJson.data.results) || [];
+          const wrap = document.getElementById("uploadSupervisorAllocWrap");
+          const checks = document.getElementById("uploadSupervisorChecks");
+          if (wrap && checks && supervisorsList.length) {
+            checks.innerHTML = supervisorsList
+              .map(
+                (s) => `<label style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px;background:#fff;border:1px solid #cbd5e1;padding:4px 9px;border-radius:8px;cursor:pointer;">
+                  <input type="checkbox" value="${s.id}" /> <span>${s.username}</span>
+                </label>`
+              )
+              .join("");
+            wrap.style.display = "block";
+          }
+        }
+      }
+    }
+
+    function openAllocateModal(raster) {
+      activeAllocRasterId = raster.id;
+      document.getElementById("allocModalTitle").textContent = `Allocate "${raster.title}" to Supervisors`;
+      const selectedIds = new Set((raster.shared_supervisor_ids || []).map((v) => String(v)));
+      const box = document.getElementById("allocSupChecks");
+      if (!supervisorsList.length) {
+        box.innerHTML = '<div style="font-size:13px;color:#64748b;">No supervisors found.</div>';
+      } else {
+        box.innerHTML = supervisorsList
+          .map(
+            (s) => `<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:10px;cursor:pointer;font-size:13px;">
+              <input type="checkbox" value="${s.id}" ${selectedIds.has(String(s.id)) ? "checked" : ""} />
+              <strong>${s.username}</strong>
+              <span style="color:#64748b;font-size:12px;">(${s.email})</span>
+            </label>`
+          )
+          .join("");
+      }
+      document.getElementById("allocateSupModal").style.display = "flex";
+    }
+
+    function closeAllocateModal() {
+      document.getElementById("allocateSupModal").style.display = "none";
+      activeAllocRasterId = null;
+    }
+
+    document.getElementById("allocModalCloseBtn").addEventListener("click", closeAllocateModal);
+    document.getElementById("allocModalCancelBtn").addEventListener("click", closeAllocateModal);
+    document.getElementById("allocModalSaveBtn").addEventListener("click", async () => {
+      if (!activeAllocRasterId) return;
+      const ids = Array.from(document.querySelectorAll("#allocSupChecks input:checked")).map((cb) => Number(cb.value));
+      const res = await authFetch(`/api/v1/gis/rasters/${activeAllocRasterId}/`, {
+        method: "PATCH",
+        body: JSON.stringify({ supervisor_ids: ids }),
+      });
+      if (res && res.ok) {
+        closeAllocateModal();
+        showAlert(alertBox, "success", "Supervisor allocation updated!");
+        await loadUploadedRasters();
+      } else {
+        showAlert(alertBox, "error", "Failed to update supervisor allocation.");
+      }
+    });
+
     initTileMap();
-    loadUploadedRasters();
+    initUserAndSupervisors().then(() => {
+      loadUploadedRasters();
+    });
     loadPackages();
     loadSurveyedTrees();
   })();

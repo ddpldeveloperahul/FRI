@@ -611,14 +611,22 @@
         const typeBadge = a.assignment_type === "RESURVEY"
           ? '<span class="status-pill" style="background:#fef3c7;color:#b45309;margin-right:6px;">RESURVEY</span>'
           : "";
+        const handoverBadge = a.previous_assigned_to_username
+          ? `<span class="status-pill" style="background:#ede9fe;color:#6d28d9;margin-right:6px;">Handover from: ${a.previous_assigned_to_username}</span>`
+          : "";
+        const prevSurveyors = Array.isArray(a.previous_surveyors_data) ? a.previous_surveyors_data : [];
+        const prevDataLine = prevSurveyors.length
+          ? `<div style="font-size:12px;color:#0f766e;">Previous / Existing Survey Data: <strong>${prevSurveyors.map((s) => `${s.surveyor_username} (${s.tree_count} trees)`).join(", ")}</strong></div>`
+          : "";
         div.innerHTML = `
           <div class="assign-top">
             <strong style="font-size:15px;">${a.title}</strong>
-            <div>${typeBadge}<span class="status-pill status-${a.status}">${a.status}</span></div>
+            <div>${handoverBadge}${typeBadge}<span class="status-pill status-${a.status}">${a.status}</span></div>
           </div>
           <div style="font-size:12.5px;color:#475569;">
             ${assigneeLabel}: <strong>${a.assigned_to_username}</strong> (${a.assigned_to_email})${a.assigned_by_username ? ` • Assigned by: <strong>${a.assigned_by_username}</strong>` : ""}${a.area_name ? ` • Area: <strong>${a.area_name}</strong> ${a.area_code ? `(${a.area_code})` : ""}` : ""}
           </div>
+          ${prevDataLine}
           <div style="font-size:12px;color:#64748b;">
             Package v${a.package_version} • Start: ${a.start_date || "-"} • End: ${a.end_date || "-"}
             ${firstPkg ? ` • Cut Package: <strong>${firstPkg.package_name}</strong> (${firstPkg.total_tiles} tiles)` : ""}
@@ -626,7 +634,7 @@
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" class="btn-sm green gen-manifest-btn">Generate Offline Manifest</button>
             ${hasGeom ? '<button type="button" class="btn-sm view-map-btn">&#128506; View on Map</button>' : ""}
-            ${canManage ? '<button type="button" class="btn-sm edit-btn">Edit</button><button type="button" class="btn-sm danger del-btn">Delete</button>' : ""}
+            ${canManage ? '<button type="button" class="btn-sm edit-btn">Edit / Reassign</button><button type="button" class="btn-sm danger del-btn">Delete</button>' : ""}
           </div>
         `;
         div.querySelector(".gen-manifest-btn").addEventListener("click", () => generateManifest(a.id));

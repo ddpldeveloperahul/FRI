@@ -461,6 +461,36 @@
       });
     }
 
+    async function getBrowserTelemetry(timeoutMs = 3000) {
+      const out = {};
+      try {
+        if (navigator.getBattery) {
+          const bat = await navigator.getBattery();
+          if (bat && typeof bat.level === "number") {
+            out.battery_pct = Math.round(bat.level * 100);
+          }
+        }
+      } catch (e) {}
+      try {
+        if (navigator.geolocation) {
+          const pos = await new Promise((resolve) => {
+            let done = false;
+            const t = setTimeout(() => { if (!done) { done = true; resolve(null); } }, timeoutMs);
+            navigator.geolocation.getCurrentPosition(
+              (p) => { if (!done) { done = true; clearTimeout(t); resolve(p); } },
+              () => { if (!done) { done = true; clearTimeout(t); resolve(null); } },
+              { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 300000 }
+            );
+          });
+          if (pos && pos.coords) {
+            out.latitude = Number(pos.coords.latitude.toFixed(6));
+            out.longitude = Number(pos.coords.longitude.toFixed(6));
+          }
+        }
+      } catch (e) {}
+      return out;
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
       bindPasswordToggles();
       applySurveyorOnlyVisibility();

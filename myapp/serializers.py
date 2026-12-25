@@ -400,6 +400,11 @@ class TreeObservationSerializer(serializers.ModelSerializer):
             "satellites_used",
             "coordinate_quality_status",
             "offline_area_name",
+            "district_name",
+            "block_name",
+            "zone_name",
+            "ward_name",
+            "village_name",
             "remarks",
             "is_physically_marked",
             "general_survey_data",
@@ -459,6 +464,11 @@ class TreeObservationCreateSerializer(serializers.Serializer):
         required=False,
     )
     offline_area_name = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    district_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    block_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    zone_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    ward_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    village_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
     remarks = serializers.CharField(required=False, allow_blank=True, default="")
     is_physically_marked = serializers.BooleanField(required=False, default=False)
     general_survey_data = serializers.DictField(required=False, default=dict)
@@ -494,6 +504,11 @@ class TreeObservationUpdateSerializer(serializers.Serializer):
     horizontal_accuracy_m = serializers.DecimalField(max_digits=7, decimal_places=2, required=False, allow_null=True, min_value=0)
     satellites_used = serializers.IntegerField(required=False, allow_null=True, min_value=0)
     offline_area_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    district_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    block_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    zone_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    ward_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    village_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
     remarks = serializers.CharField(required=False, allow_blank=True)
     is_physically_marked = serializers.BooleanField(required=False)
     general_survey_data = serializers.DictField(required=False)
@@ -618,6 +633,7 @@ class OfflineMapPackageSerializer(serializers.ModelSerializer):
     area_name = serializers.CharField(source="area.name", read_only=True, default="Custom Cut Area")
     area_code = serializers.CharField(source="area.code", read_only=True, default="CUSTOM")
     area_full_path = serializers.CharField(source="area.full_path", read_only=True, default="Custom Map Cut")
+    created_by_username = serializers.CharField(source="created_by.username", read_only=True, default=None)
 
     class Meta:
         model = OfflineMapPackage
@@ -628,6 +644,8 @@ class OfflineMapPackageSerializer(serializers.ModelSerializer):
             "area_code",
             "area_full_path",
             "assignment",
+            "created_by",
+            "created_by_username",
             "package_name",
             "bbox",
             "min_zoom",
@@ -671,6 +689,7 @@ class TileCutRequestSerializer(serializers.Serializer):
         max_length=4,
     )
     polygons_geojson = serializers.JSONField(required=False, allow_null=True)
+    area_hierarchy = serializers.DictField(required=False, default=dict)
 
     def validate(self, attrs):
         if attrs["min_zoom"] > attrs["max_zoom"]:
@@ -684,12 +703,24 @@ class TileCutRequestSerializer(serializers.Serializer):
 
 class AuditEventSerializer(serializers.ModelSerializer):
     actor_email = serializers.EmailField(source="actor.email", read_only=True, default=None)
+    actor_last_login = serializers.DateTimeField(source="actor.last_login", read_only=True, default=None)
+    actor_login_latitude = serializers.SerializerMethodField()
+    actor_login_longitude = serializers.SerializerMethodField()
+    actor_last_logout = serializers.DateTimeField(source="actor.last_logout", read_only=True, default=None)
+    actor_logout_latitude = serializers.SerializerMethodField()
+    actor_logout_longitude = serializers.SerializerMethodField()
 
     class Meta:
         model = AuditEvent
         fields = (
             "id",
             "actor_email",
+            "actor_last_login",
+            "actor_login_latitude",
+            "actor_login_longitude",
+            "actor_last_logout",
+            "actor_logout_latitude",
+            "actor_logout_longitude",
             "action",
             "entity_type",
             "entity_id",
@@ -699,6 +730,22 @@ class AuditEventSerializer(serializers.ModelSerializer):
             "correlation_id",
             "created_at",
         )
+
+    def get_actor_login_latitude(self, obj):
+        val = getattr(obj.actor, "login_latitude", None) if obj.actor else None
+        return float(val) if val is not None else None
+
+    def get_actor_login_longitude(self, obj):
+        val = getattr(obj.actor, "login_longitude", None) if obj.actor else None
+        return float(val) if val is not None else None
+
+    def get_actor_logout_latitude(self, obj):
+        val = getattr(obj.actor, "logout_latitude", None) if obj.actor else None
+        return float(val) if val is not None else None
+
+    def get_actor_logout_longitude(self, obj):
+        val = getattr(obj.actor, "logout_longitude", None) if obj.actor else None
+        return float(val) if val is not None else None
 
 
 class TreeSpeciesUpdateSerializer(serializers.Serializer):
@@ -751,6 +798,15 @@ class SurveyAssignmentSerializer(serializers.ModelSerializer):
     assigned_by_username = serializers.SerializerMethodField()
     assigned_by_email = serializers.SerializerMethodField()
     assigned_by_role = serializers.SerializerMethodField()
+    previous_assigned_to_username = serializers.CharField(
+        source="previous_assigned_to.username", read_only=True, default=None
+    )
+    previous_assigned_to_email = serializers.EmailField(
+        source="previous_assigned_to.email", read_only=True, default=None
+    )
+    previous_surveyors_data = serializers.SerializerMethodField()
+    existing_trees_count = serializers.SerializerMethodField()
+    existing_trees = serializers.SerializerMethodField()
     tile_packages = serializers.SerializerMethodField()
 
     class Meta:
@@ -771,6 +827,12 @@ class SurveyAssignmentSerializer(serializers.ModelSerializer):
             "assigned_by_username",
             "assigned_by_email",
             "assigned_by_role",
+            "previous_assigned_to",
+            "previous_assigned_to_username",
+            "previous_assigned_to_email",
+            "previous_surveyors_data",
+            "existing_trees_count",
+            "existing_trees",
             "status",
             "package_version",
             "start_date",
@@ -778,6 +840,54 @@ class SurveyAssignmentSerializer(serializers.ModelSerializer):
             "tile_packages",
             "created_at",
         )
+
+    def _collect_existing_trees(self, obj):
+        from myapp.services import TileCutterService
+
+        cache_attr = "_cached_existing_trees"
+        if hasattr(obj, cache_attr):
+            return getattr(obj, cache_attr)
+        seen = {}
+        for pkg in obj.tile_packages.all():
+            ctx = TileCutterService.get_tile_overlap_context(pkg)
+            for item in ctx.get("existing_trees", []):
+                seen[item["id"]] = item
+        result = list(seen.values())
+        setattr(obj, cache_attr, result)
+        return result
+
+    def get_existing_trees_count(self, obj):
+        return len(self._collect_existing_trees(obj))
+
+    def get_existing_trees(self, obj):
+        return self._collect_existing_trees(obj)
+
+    def get_previous_surveyors_data(self, obj):
+        from django.contrib.gis.geos import GEOSGeometry
+        from django.db.models import Count, Q
+
+        cond = Q(assignment=obj)
+        for pkg in obj.tile_packages.all():
+            if pkg.bbox and len(pkg.bbox) == 4:
+                xmin, ymin, xmax, ymax = [float(v) for v in pkg.bbox]
+                box_wkt = f"POLYGON(({xmin} {ymin}, {xmax} {ymin}, {xmax} {ymax}, {xmin} {ymax}, {xmin} {ymin}))"
+                cond |= Q(geom__within=GEOSGeometry(box_wkt, srid=4326))
+        grouped = (
+            TreeObservation.objects.filter(cond)
+            .values("surveyor_id", "surveyor__username", "surveyor__email")
+            .annotate(tree_count=Count("id", distinct=True))
+            .order_by("-tree_count")
+        )
+        return [
+            {
+                "surveyor_id": row["surveyor_id"],
+                "surveyor_username": row["surveyor__username"],
+                "surveyor_email": row["surveyor__email"],
+                "tree_count": row["tree_count"],
+            }
+            for row in grouped
+            if row["surveyor_id"]
+        ]
 
     def _sender(self, obj):
         return obj.assigned_by or getattr(obj.assigned_to, "supervisor", None)
@@ -979,6 +1089,8 @@ class UploadedRasterTileSerializer(serializers.ModelSerializer):
     detected_area_type = serializers.CharField(source="detected_area.area_type", read_only=True, default=None)
     detected_area_full_path = serializers.CharField(source="detected_area.full_path", read_only=True, default=None)
     uploaded_by_username = serializers.CharField(source="uploaded_by.username", read_only=True, default=None)
+    shared_with_supervisors = serializers.SerializerMethodField()
+    shared_supervisor_ids = serializers.SerializerMethodField()
 
     class Meta:
         model = UploadedRasterTile
@@ -996,12 +1108,50 @@ class UploadedRasterTileSerializer(serializers.ModelSerializer):
             "detected_area_name",
             "detected_area_type",
             "detected_area_full_path",
+            "detected_hierarchy",
             "qa_summary",
+            "uploaded_by",
             "uploaded_by_username",
+            "shared_with_supervisors",
+            "shared_supervisor_ids",
             "created_at",
         )
 
     qa_summary = serializers.SerializerMethodField()
+    detected_hierarchy = serializers.SerializerMethodField()
+
+    def get_shared_with_supervisors(self, obj):
+        return [
+            {"id": u.id, "username": u.username, "email": u.email}
+            for u in obj.shared_with_supervisors.all().order_by("username")
+        ]
+
+    def get_shared_supervisor_ids(self, obj):
+        return list(obj.shared_with_supervisors.values_list("id", flat=True))
+
+    def get_detected_hierarchy(self, obj):
+        from myapp.services import AdministrativeAreaService
+
+        if obj.bbox and len(obj.bbox) == 4:
+            clon = (float(obj.bbox[0]) + float(obj.bbox[2])) / 2.0
+            clat = (float(obj.bbox[1]) + float(obj.bbox[3])) / 2.0
+            tags = AdministrativeAreaService.resolve_hierarchy_for_point(
+                clon, clat, fallback_area=obj.detected_area
+            )
+        else:
+            tags = AdministrativeAreaService.resolve_hierarchy_from_area(obj.detected_area)
+        ward = tags.get("ward_name") or ""
+        village = tags.get("village_name") or ""
+        ward_or_village = f"{ward} / {village}" if (ward and village) else (ward or village)
+        return {
+            "state_name": tags.get("state_name") or "",
+            "district_name": tags.get("district_name") or "",
+            "block_name": tags.get("block_name") or "",
+            "zone_name": tags.get("zone_name") or "",
+            "ward_name": ward,
+            "village_name": village,
+            "ward_or_village": ward_or_village,
+        }
 
     def get_qa_summary(self, obj):
         return {
