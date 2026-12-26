@@ -50,3 +50,8 @@ htmlcov/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Allow boundary seed data pack for deployment
+!seed_data/
+!seed_data/*.zip
+!seed_data/*.json
